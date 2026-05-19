@@ -78,6 +78,10 @@ st.set_page_config(
     layout="centered",
 )
 st.title("💼 Wealth Advisor Agent")
+st.caption(
+    "An AI assistant for wealth advisors. I pre-screen each client's recent "
+    "activity and surface items worth discussing at your next touchpoint."
+)
 
 
 # ============================================================================
@@ -160,10 +164,13 @@ with st.sidebar:
 # ============================================================================
 
 GREETING = (
-    "Hi 👋 I'm your compliance assistant. I review a client's recent activity, "
-    "flag anything that warrants a closer look, and walk you through each item "
-    "one at a time. For every flagged item, you decide whether to **Flag** it "
-    "for follow-up or **Dismiss** it as no concern.\n\n"
+    "Hi 👋 I'm your wealth-advisor AI assistant. You manage many clients, and "
+    "I can't expect you to watch every transaction yourself. My job is to "
+    "**pre-screen each client's recent activity** and surface anything you "
+    "may want to discuss during your next conversation with them.\n\n"
+    "For every item I surface, you decide: **Flag** it for client follow-up, "
+    "or **Dismiss** as no concern. (The compliance team can also review the "
+    "same audit trail later — same data, different lens.)\n\n"
     "Which client should we review today? "
     "**C001 (Alex Chen)**, **C002 (Sarah Johnson)**, or **C003 (Robert Williams)**?"
 )
@@ -498,11 +505,12 @@ def _ask_next_anomaly() -> None:
     _ai(
         f"**Item {current} of {total}** — {sev_emoji} **{sev_word} priority** · {headline}"
         f"{txn_meta}\n\n"
-        f"**Why this matters**: {a.explanation}"
+        f"**Why I'm surfacing this**: {a.explanation}"
         f"{policy_line}\n\n"
-        "How should we handle this — **Flag** it for follow-up, or **Dismiss** "
-        "as no concern? _(You can also ask me a question first; type **skip** to "
-        "dismiss the rest in bulk.)_"
+        "Do you want to **Flag** this to discuss with the client at your next "
+        "touchpoint, or **Dismiss** as nothing to follow up on? _(You can also "
+        "ask me a question about it first; type **skip** to dismiss the rest in "
+        "bulk.)_"
     )
 
 
