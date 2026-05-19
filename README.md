@@ -43,11 +43,26 @@ export GROQ_API_KEY="..."   # free tier, Llama-3.3-70b function-calling
 
 ## Intended User & Workflow
 
-The primary user is a **compliance officer** at a wealth management firm.
-Their day-to-day job is to supervise advisors and review flagged client
-activity for regulatory risk (KYC, AML, suitability under FINRA Rule 2111,
-books-and-records under SEC Rule 17a-4, etc.). This system is their
-AI assistant.
+**Primary user — the wealth advisor.** Per the assignment brief
+("Wealth Advisor Assistant"), the user is a wealth advisor at a wealth
+management firm. They typically manage 20–50 client relationships and
+cannot personally watch every transaction. This system is their **morning
+pre-screen**: an AI investigator that reviews each client's recent activity
+and surfaces items worth discussing on the next call (e.g. *"Alex Chen
+just wired $22k to Singapore — is that expected? Worth confirming"*). The
+advisor decides whether to **Flag** each item for client follow-up or
+**Dismiss** it.
+
+**Secondary user — the firm's compliance officer.** The same audit trail
+(`data/long_term_memory.json` + `metadata.trace_summary` in each output)
+serves the compliance team's supervisory review. The advisor's decisions
+become the compliance team's audit artifact. Same data, different lens.
+
+This dual-persona design mirrors how Acumen Strategy's **Glynac** product
+positions itself — supervised AI for wealth management firms, used by both
+advisors (client-facing) and compliance officers (supervisory). The
+assignment scope is the advisor's view; the compliance lens is a
+straightforward extension that the architecture already supports.
 
 A typical session, from the chat UI:
 
