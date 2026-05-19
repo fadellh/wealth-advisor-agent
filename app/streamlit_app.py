@@ -106,10 +106,44 @@ with st.sidebar:
             f"{_tier(cid)}_"
         )
         st.divider()
+
     if st.button("↻ Reset chat"):
         for k in list(st.session_state.keys()):
             del st.session_state[k]
         st.rerun()
+
+    st.divider()
+    # --- Live LTM viewer -- proves persistence to reviewer -----------------
+    st.subheader("📚 Long-Term Memory (live)")
+    st.caption(
+        "Re-read from `data/long_term_memory.json` on every Streamlit run. "
+        "This file is the audit trail; each completed session appends a "
+        "compact entry here."
+    )
+    try:
+        ltm_live = json.loads((DATA_DIR / "long_term_memory.json").read_text())
+    except Exception:
+        ltm_live = {}
+    for cid in clients.keys():
+        entry = ltm_live.get(cid, {})
+        history = entry.get("history", [])
+        with st.expander(
+            f"{cid} — {len(history)} session(s) on record",
+            expanded=False,
+        ):
+            if not history:
+                st.write("_No prior sessions. This client is new to the system._")
+            else:
+                for i, h in enumerate(history, 1):
+                    st.markdown(
+                        f"**Session {i}** · `{h.get('timestamp', '')[:19]}` · "
+                        f"risk: `{h.get('risk_level', '?')}` · "
+                        f"flagged: {h.get('anomaly_count', 0)} / "
+                        f"kept: {h.get('kept_count', 0)}"
+                    )
+                    st.caption(h.get("summary", "")[:200])
+
+    st.divider()
     st.caption(
         "Type to the AI like you would a colleague.\n\n"
         "Examples:\n"
@@ -395,10 +429,38 @@ def _finalize() -> None:
     app = _get_app()
     ctx = st.session_state.session_ctx
     decisions = st.session_state.hitl_decisions
+
+    # Snapshot LTM size for the active client BEFORE persisting -- so we can
+    # show the reviewer that this session caused an actual write.
+    try:
+        ltm_before = json.loads(
+            (DATA_DIR / "long_term_memory.json").read_text()
+        )
+        before_count = len(ltm_before.get(ctx.client_id, {}).get("history", []))
+    except Exception:
+        before_count = 0
+
     if decisions:
         ctx = app.orchestrator.apply_hitl_decisions(ctx, decisions)
     ctx = app.orchestrator.run_post_hitl(ctx)
     st.session_state.session_ctx = ctx
+
+    # Snapshot LTM size AFTER persisting
+    try:
+        ltm_after = json.loads(
+            (DATA_DIR / "long_term_memory.json").read_text()
+        )
+        after_count = len(ltm_after.get(ctx.client_id, {}).get("history", []))
+    except Exception:
+        after_count = before_count
+
+    if after_count > before_count:
+        _ai(
+            f"📚 **Long-term memory updated.** This session was appended to "
+            f"`data/long_term_memory.json` for client `{ctx.client_id}`. "
+            f"Sessions on record for this client: **{before_count} → "
+            f"{after_count}**. (See the LTM expander in the sidebar to verify.)"
+        )
 
     # Inline summary message
     if ctx.report:
