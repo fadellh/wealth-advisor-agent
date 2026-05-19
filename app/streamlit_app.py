@@ -160,9 +160,11 @@ with st.sidebar:
 # ============================================================================
 
 GREETING = (
-    "Hi 👋 I'm your wealth-advisor assistant. I can investigate a client's "
-    "recent activity, flag anomalies, and walk you through them one by one.\n\n"
-    "Which client would you like to analyze? "
+    "Hi 👋 I'm your compliance assistant. I review a client's recent activity, "
+    "flag anything that warrants a closer look, and walk you through each item "
+    "one at a time. For every flagged item, you decide whether to **Flag** it "
+    "for follow-up or **Dismiss** it as no concern.\n\n"
+    "Which client should we review today? "
     "**C001 (Alex Chen)**, **C002 (Sarah Johnson)**, or **C003 (Robert Williams)**?"
 )
 
@@ -213,12 +215,48 @@ def _parse_client(text: str) -> str | None:
 
 
 def _parse_decision(text: str) -> str | None:
+    """Map user text to canonical {keep, dismiss}.
+
+    Internal vocabulary stays as 'keep'/'dismiss' for audit consistency.
+    UI surface uses the compliance-officer-natural words:
+      'flag' / 'escalate' -> keep      (flag this for follow-up)
+      'dismiss' / 'clear' -> dismiss   (mark as reviewed, no concern)
+    Backwards-compat: old 'keep' input still accepted.
+    """
     t = text.lower().strip()
-    if t in ("keep", "k", "yes", "y", "1", "✓", "ok", "okay"):
+    if t in ("flag", "f", "escalate", "e", "keep", "k", "yes", "y", "1", "✓"):
         return "keep"
-    if t in ("dismiss", "d", "no", "n", "0", "x", "skip"):
+    if t in ("dismiss", "d", "clear", "c", "no", "n", "0", "x", "skip"):
         return "dismiss"
     return None
+
+
+# Map technical detector strings to plain-English compliance-officer labels.
+_DETECTOR_LABELS = {
+    "zscore_amount": "Unusual transaction amount",
+    "iqr_per_category": "Unusual amount within this spending category",
+    "rule:large_outflow": "Large outflow relative to net worth",
+    "rule:off_hours": "Off-hours transaction (1–5 AM)",
+    "rule:cross_border_high_value": "Cross-border wire above $10k KYC threshold",
+    "rule:repeated_new_merchant": "Repeated transfers to a new beneficiary",
+}
+
+
+def _humanize_detector(detector: str) -> str:
+    """Turn 'zscore_amount + rule:cross_border_high_value' into a human-readable
+    headline a compliance officer can act on without a stats background."""
+    parts = [p.strip() for p in detector.split("+")]
+    labels = []
+    for p in parts:
+        labels.append(_DETECTOR_LABELS.get(p, p))
+    # Deduplicate while preserving order
+    seen = set()
+    out = []
+    for l in labels:
+        if l not in seen:
+            seen.add(l)
+            out.append(l)
+    return " · ".join(out)
 
 
 def _is_reset(text: str) -> bool:
@@ -367,8 +405,9 @@ def _handle_reviewing(user_text: str) -> None:
             ))
         st.session_state.anomalies_queue = []
 
+    decision_word = {"keep": "Flagged", "dismiss": "Dismissed"}[decision]
     _ai(
-        f"_{decision.capitalize()} recorded._"
+        f"_{decision_word}._"
         + ("" if st.session_state.anomalies_queue else " All items reviewed.")
     )
 
@@ -413,14 +452,38 @@ def _ask_next_anomaly() -> None:
     total = len(st.session_state.session_ctx.anomalies)
     current = total - len(queue) + 1
     sev_emoji = {"low": "🟢", "medium": "🟡", "high": "🔴"}[a.severity.value]
-    raw_compact = ", ".join(f"{k}={v}" for k, v in list(a.raw_signal.items())[:2])
+    sev_word = {"low": "LOW", "medium": "MEDIUM", "high": "HIGH"}[a.severity.value]
+    headline = _humanize_detector(a.detector)
+
+    # Look up the transaction so we can show $ amount and merchant in plain English
+    txn_meta = ""
+    ctx = st.session_state.session_ctx
+    if ctx and ctx.transactions:
+        txn = next((t for t in ctx.transactions if t.id == a.transaction_id), None)
+        if txn is not None:
+            sign = "outflow" if txn.amount < 0 else "inflow"
+            txn_meta = (
+                f"\n\n**Transaction**: `{txn.id}` · "
+                f"${abs(txn.amount):,.2f} {sign} to **{txn.merchant}** "
+                f"({txn.country}) · {txn.category} · "
+                f"{txn.timestamp.strftime('%b %d, %Y')}"
+            )
+
+    # If a firm policy was cited for any rule, surface the most relevant snippet
+    policy_line = ""
+    for key, signal in a.raw_signal.items():
+        if isinstance(signal, dict) and "snippet" in signal:
+            policy_line = f"\n\n📜 **Cited policy**: {signal['snippet']}"
+            break
 
     _ai(
-        f"**Item {current}/{total}** — {sev_emoji} **{a.detector}** "
-        f"_(severity: {a.severity.value}, score: {a.score:.2f}, txn: `{a.transaction_id}`)_\n\n"
-        f"{a.explanation}\n\n"
-        f"_Raw signal: {raw_compact}_\n\n"
-        "Should I **keep** this for the report or **dismiss** it?"
+        f"**Item {current} of {total}** — {sev_emoji} **{sev_word} priority** · {headline}"
+        f"{txn_meta}\n\n"
+        f"**Why this matters**: {a.explanation}"
+        f"{policy_line}\n\n"
+        "How should we handle this — **Flag** it for follow-up, or **Dismiss** "
+        "as no concern? _(You can also ask me a question first; type **skip** to "
+        "dismiss the rest in bulk.)_"
     )
 
 
