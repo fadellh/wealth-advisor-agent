@@ -248,12 +248,18 @@ def _handle_idle(user_text: str) -> None:
 
     st.session_state.session_ctx = ctx
 
-    # Summarize what was found
+    # Summarize what was found. Show distinct tool names with a count suffix
+    # when the agent called the same tool more than once.
     n = len(ctx.anomalies)
     tool_events = [t for t in ctx.trace if t.event.startswith("tool.")]
-    tools_str = ", ".join(
+    from collections import Counter
+    tool_counter = Counter(
         t.event.replace("tool.", "").replace(".call", "")
         for t in tool_events
+    )
+    tools_str = ", ".join(
+        f"{name} (×{c})" if c > 1 else name
+        for name, c in tool_counter.items()
     ) or "(deterministic fallback)"
     hist_note = (
         f" Past sessions on record: {ctx.historical_summary.past_anomaly_count} prior anomalies."
