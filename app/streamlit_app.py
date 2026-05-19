@@ -24,9 +24,38 @@ chat messages.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import streamlit as st
+
+
+# --- Lightweight .env loader (no python-dotenv dependency) ------------------
+# If a .env file exists in the project root, load KEY=value lines into the
+# process environment BEFORE any os.getenv() is called for LLM providers.
+# This sidesteps shell-config issues ("I exported it but Streamlit can't see
+# it") which are the most common LLM-app DX failure.
+
+def _load_dotenv() -> None:
+    env_path = Path(".env")
+    if not env_path.exists():
+        return
+    for line in env_path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip()
+        # Strip optional surrounding quotes
+        value = value.strip().strip('"').strip("'")
+        # Don't overwrite values that are already in the real environment
+        if key and key not in os.environ:
+            os.environ[key] = value
+
+
+_load_dotenv()
 
 from wealth_advisor.app import WealthAdvisorApp
 from wealth_advisor.errors import ClientNotFoundError

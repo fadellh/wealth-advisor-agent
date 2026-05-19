@@ -49,6 +49,21 @@ def main() -> None:
     from wealth_advisor.logging_config import setup_logging
     setup_logging(level="INFO")
 
+    # Lightweight .env loader so the CLI also picks up API keys without
+    # depending on shell export. No-op if .env is missing.
+    import os
+    _env_path = Path(".env")
+    if _env_path.exists():
+        for _line in _env_path.read_text().splitlines():
+            _line = _line.strip()
+            if not _line or _line.startswith("#") or "=" not in _line:
+                continue
+            _k, _, _v = _line.partition("=")
+            _k = _k.strip()
+            _v = _v.strip().strip('"').strip("'")
+            if _k and _k not in os.environ:
+                os.environ[_k] = _v
+
     parser = argparse.ArgumentParser(prog="wealth-advisor")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
