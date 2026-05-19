@@ -302,14 +302,14 @@ def _handle_reviewing(user_text: str) -> None:
                 f"\n\nContext: the compliance officer is currently reviewing "
                 f"item {current.detector} (severity {current.severity.value}, "
                 f"score {current.score:.2f}, transaction {current.transaction_id}). "
-                f"Answer their question, then they will keep or dismiss."
+                f"They have not yet decided keep or dismiss."
             )
         answer = llm.answer_question(ctx, user_text + focus, history_simple)
         _ai(answer + f"\n\n_— answered by `{llm.provider_name}` provider_")
-        _ai(
-            "Back to the review — should I **keep** or **dismiss** this item? "
-            "(or **skip** to dismiss the rest)"
-        )
+        # NOTE: deliberately no robotic "back to the review" re-prompt here.
+        # The compliance officer already saw "Item N/M — keep or dismiss?".
+        # Trust them to type the decision when ready. Repetitive prompts feel
+        # like a form, not a conversation.
         return
 
     current = st.session_state.anomalies_queue.pop(0)

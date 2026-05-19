@@ -79,14 +79,28 @@ class MockProvider:
     name = "mock"
 
     def complete(self, prompt: str, **kwargs) -> str:
-        # Follow-up Q&A path (chatbot)
-        if "advisor's question:" in prompt.lower():
+        # Follow-up Q&A path (chatbot). Match both "advisor's question:" (old)
+        # and "officer's question:" (new compliance-aligned vocabulary).
+        plower = prompt.lower()
+        if "officer's question:" in plower or "advisor's question:" in plower:
+            # Distinguish "asking for a data mutation" from "asking for info"
+            if any(
+                kw in plower
+                for kw in ("correct", "update", "change", "fix", "set", "modify")
+            ):
+                return (
+                    "Noted. I can answer questions about this session, but I "
+                    "cannot modify the underlying client record from here -- "
+                    "in production that would route to the CRM team for "
+                    "supervisor-approved update. (Templated mock response -- "
+                    "set GROQ_API_KEY for genuine reasoning.)"
+                )
             return (
                 "Based on the session findings, the most material risk is the "
                 "set of cross-border and high-value items flagged earlier. "
                 "I'd recommend confirming context with the client directly. "
-                "(This is a templated mock response -- set GROQ_API_KEY for "
-                "genuine reasoning.)"
+                "(Templated mock response -- set GROQ_API_KEY for genuine "
+                "reasoning.)"
             )
         # Synthesis path (InsightAgent)
         if (
@@ -410,9 +424,19 @@ class LLMTool:
         )
 
         prompt = (
-            "You are an AI assistant to a wealth advisor. Answer the advisor's "
-            "question concisely (2-4 sentences), grounded in the session data "
-            "below. If the question is outside the session data, say so plainly.\n\n"
+            "You are an AI assistant to a compliance officer at a wealth "
+            "management firm. Answer the officer's question concisely "
+            "(2-4 sentences), grounded ONLY in the session data shown below.\n\n"
+            "CRITICAL RULES:\n"
+            "1. You can EXPLAIN, INTERPRET, and ANSWER QUESTIONS about the "
+            "session data. You CANNOT modify or update any data. If the "
+            "officer asks you to correct, update, or change a value, "
+            "acknowledge the correction as NOTED but be explicit that you "
+            "did not actually mutate any record (in production this would "
+            "route to the CRM team; in this demo no write happens).\n"
+            "2. If the question is outside the session data, say so plainly "
+            "rather than guessing.\n"
+            "3. Do not claim to have taken actions you did not take.\n\n"
             f"Client: {ctx.client_profile.name}, "
             f"risk profile {ctx.client_profile.risk_profile}, "
             f"net worth ${ctx.client_profile.net_worth:,.0f}.\n\n"
@@ -420,7 +444,7 @@ class LLMTool:
             f"Kept anomalies:\n{anomalies_summary}\n\n"
             f"Report summary: {report_summary}\n\n"
             f"Recent conversation:\n{history_excerpt}\n\n"
-            f"Advisor's question: {question}"
+            f"Officer's question: {question}"
         )
         try:
             return self.provider.complete(prompt, max_tokens=400).strip()
