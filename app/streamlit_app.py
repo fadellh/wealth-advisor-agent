@@ -261,6 +261,7 @@ def _handle_reviewing(user_text: str) -> None:
             if st.session_state.anomalies_queue else None
         )
         llm = LLMTool(provider=get_default_provider())
+        st.session_state.llm_provider_name = llm.provider_name
         history_simple = [
             {"role": m["role"], "content": m["content"]}
             for m in st.session_state.messages
@@ -275,7 +276,7 @@ def _handle_reviewing(user_text: str) -> None:
                 f"Answer their question, then they will keep or dismiss."
             )
         answer = llm.answer_question(ctx, user_text + focus, history_simple)
-        _ai(answer)
+        _ai(answer + f"\n\n_— answered by `{llm.provider_name}` provider_")
         _ai(
             "Back to the review — should I **keep** or **dismiss** this item? "
             "(or **skip** to dismiss the rest)"
@@ -325,13 +326,14 @@ def _handle_done(user_text: str) -> None:
         return
 
     llm = LLMTool(provider=get_default_provider())
+    st.session_state.llm_provider_name = llm.provider_name
     history_simple = [
         {"role": m["role"], "content": m["content"]}
         for m in st.session_state.messages
         if "content" in m and not m.get("type")
     ]
     answer = llm.answer_question(ctx, user_text, history_simple)
-    _ai(answer)
+    _ai(answer + f"\n\n_— answered by `{llm.provider_name}` provider_")
 
 
 def _ask_next_anomaly() -> None:
@@ -430,9 +432,17 @@ def _render_report_card(ctx) -> None:
 # Main: render history + accept input
 # ============================================================================
 
-# Show provider chip
+# Show provider chip with diagnostic. The provider chosen at app-init time is
+# cached in advisor_app; per-Q&A providers are re-resolved each turn (so a key
+# set after Streamlit started will be picked up by Q&A but NOT by the cached
+# AnalyzerAgent). Click "Reset chat" to fully re-init.
+import os as _os
+_env_groq = "set" if _os.getenv("GROQ_API_KEY") else "not set"
 provider = st.session_state.llm_provider_name or "(initializing)"
-st.caption(f"LLM provider: `{provider}` — set `GROQ_API_KEY` for live model reasoning.")
+st.caption(
+    f"LLM provider in use: `{provider}` · GROQ_API_KEY env: `{_env_groq}` · "
+    "If you just set the key, click **Reset chat** in the sidebar to re-init the agent."
+)
 
 # Render all prior messages
 for msg in st.session_state.messages:
