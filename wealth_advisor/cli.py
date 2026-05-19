@@ -76,5 +76,11 @@ def main() -> None:
         llm=llm,
         data_dir=Path(args.data_dir),
     )
-    ctx = app.run(args.client)
+
+    from wealth_advisor.errors import WealthAdvisorError
+    try:
+        ctx = app.run(args.client)
+    except WealthAdvisorError as e:
+        print(f"\nError ({type(e).__name__}): {e}", file=sys.stderr)
+        sys.exit(2)
     print(json.dumps(_serialize(ctx, llm_provider_name=llm.provider_name), indent=2, default=str))
