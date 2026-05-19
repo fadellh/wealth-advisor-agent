@@ -24,7 +24,7 @@ from datetime import datetime
 from typing import Any, Literal, Protocol
 
 from wealth_advisor.errors import LLMError
-from wealth_advisor.models import AdvisoryReport, Anomaly, Client, SessionContext, Severity
+from wealth_advisor.models import AdvisoryReport, SessionContext, Severity
 
 log = logging.getLogger(__name__)
 
@@ -126,8 +126,9 @@ class MockProvider:
                 "overall_risk_level": "medium",
                 "confidence_score": 0.65,
             })
-        # Single-shot explain path (legacy bounded path; AnalyzerAgent now uses
-        # chat_with_tools instead, but kept for back-compat).
+        # Catch-all default for any prompt not matched above. Keeps the Mock
+        # provider total-function -- a new caller passing an unfamiliar prompt
+        # still gets a reasonable, generic, advisor-flavored response.
         return (
             "This transaction stands out against the client's typical pattern. "
             "Given the client's risk profile, it merits closer review."
@@ -317,24 +318,6 @@ class LLMTool:
     @property
     def provider_name(self) -> str:
         return self.provider.name
-
-    # --- Single-shot explain (legacy; bridge to keep tests passing
-    # while AnalyzerAgent is being refactored to tool calling) ----
-
-    def explain(self, anomaly: Anomaly, profile: Client) -> str:
-        prompt = (
-            f"You are a wealth advisor. Client: {profile.name}, "
-            f"risk profile {profile.risk_profile}.\n"
-            f"Anomaly: detector={anomaly.detector}, "
-            f"severity={anomaly.severity.value}, signal={anomaly.raw_signal}.\n"
-            f"In 2 concise sentences, explain why this matters."
-        )
-        try:
-            return self.provider.complete(prompt).strip()
-        except LLMError:
-            raise
-        except Exception as e:  # noqa: BLE001
-            raise LLMError(f"explain failed: {e}") from e
 
     # --- Single-shot synthesis (InsightAgent) --------------------
 

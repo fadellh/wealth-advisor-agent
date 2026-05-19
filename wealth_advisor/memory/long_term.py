@@ -71,5 +71,21 @@ class JsonLongTermMemory:
             "top_concerns": report.top_concerns[:3],
         }
         entry["history"].append(compact)
-        entry["history"] = entry["history"][-HISTORY_CAP:]
+        # Cap the in-memory history. We log explicitly when this fires so the
+        # truncation is auditable -- silent dropping of audit-trail rows is
+        # exactly the failure mode SEC 17a-4 / FINRA 4511 are designed to
+        # catch. Production storage (Postgres / WORM append-only) would not
+        # truncate; this cap is a demo-scope safety against the JSON file
+        # growing unbounded.
+        if len(entry["history"]) > HISTORY_CAP:
+            dropped = len(entry["history"]) - HISTORY_CAP
+            log.warning(
+                "ltm.history_capped",
+                extra={
+                    "client_id": client_id,
+                    "dropped_entries": dropped,
+                    "cap": HISTORY_CAP,
+                },
+            )
+            entry["history"] = entry["history"][-HISTORY_CAP:]
         self._atomic_write(data)

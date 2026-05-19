@@ -74,7 +74,7 @@ class StatsProtocol(Protocol):
         self,
         records: list[Transaction],
         field: str = "amount",
-        threshold: float = 2.5,
+        threshold: float = 2.0,
     ) -> list[dict]: ...
 
     def iqr_outliers_per_category(

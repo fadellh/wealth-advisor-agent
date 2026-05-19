@@ -34,6 +34,15 @@ class InsightAgent:
                 log.warning("llm.synthesize_failed", extra={"error": str(e)})
                 ctx.warnings.append("llm_synthesize_failed")
                 ctx.report = self._template_report(ctx)
+            except Exception as e:  # noqa: BLE001 -- a misbehaving provider must
+                # never abort the session. Symmetric with the analyzer's
+                # fallback path (analyzer.py: try/except LLMError-then-fall-back).
+                log.warning(
+                    "llm.synthesize_unexpected_error",
+                    extra={"error": str(e), "type": type(e).__name__},
+                )
+                ctx.warnings.append("llm_synthesize_unexpected_error")
+                ctx.report = self._template_report(ctx)
         else:
             ctx.report = self._template_report(ctx)
 

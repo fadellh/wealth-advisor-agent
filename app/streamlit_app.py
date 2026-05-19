@@ -58,7 +58,7 @@ def _load_dotenv() -> None:
 _load_dotenv()
 
 from wealth_advisor.app import WealthAdvisorApp
-from wealth_advisor.errors import ClientNotFoundError
+from wealth_advisor.errors import ClientNotFoundError, HITLPendingException
 from wealth_advisor.logging_config import setup_logging
 from wealth_advisor.models import AnomalyDecision, SessionContext
 from wealth_advisor.tools.llm import LLMTool, get_default_provider
@@ -839,6 +839,14 @@ if prompt:
             _handle_reviewing(prompt)
         elif state == "done":
             _handle_done(prompt)
+    except HITLPendingException:
+        # Pause signal -- the orchestrator wants to defer to the human. This
+        # is not an error; it must propagate so the calling layer (Streamlit
+        # state machine) can swap into the reviewing state. The chatbot
+        # currently uses the split-resume orchestrator API directly, so this
+        # raise is defensive against a future caller that might wire
+        # StreamlitReviewer into orchestrator.run() instead.
+        raise
     except Exception as e:  # noqa: BLE001 — never crash the chatbot
         _ai(f"_(Internal error: {e}. Type **reset** in the sidebar to start over.)_")
     st.rerun()

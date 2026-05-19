@@ -473,26 +473,80 @@ make test                    # pytest  (26 tests)
 
 ---
 
-## Sample Output
+## Sample Input
+
+The system reads two JSON files from `data/`:
+
+**`data/clients.json`** — client roster (one entry per client):
 
 ```jsonc
 {
-  "session_id": "s-20260519-203015",
+  "C001": {
+    "id": "C001",
+    "name": "Alex Chen",
+    "age": 34,
+    "risk_profile": "moderate",
+    "net_worth": 320000.0,
+    "country": "US",
+    "occupation": "software_engineer"
+  }
+  // ... C002, C003 also present in the file
+}
+```
+
+**`data/transactions.json`** — recent transaction batch per client (excerpt
+of the 12 transactions on file for C001):
+
+```jsonc
+{
+  "C001": [
+    {"id": "txn-1003", "timestamp": "2026-04-05T10:00:00", "amount":  8200.0,
+     "category": "salary",    "merchant": "Stripe Inc",        "country": "US"},
+    {"id": "txn-1007", "timestamp": "2026-04-15T11:00:00", "amount": -1800.0,
+     "category": "rent",      "merchant": "Equity Residential","country": "US"},
+    {"id": "txn-1008", "timestamp": "2026-04-17T03:42:00", "amount":  -650.0,
+     "category": "transfer",  "merchant": "Venmo (J. Park)",   "country": "US"},
+    {"id": "txn-1011", "timestamp": "2026-04-25T21:00:00", "amount":  -890.0,
+     "category": "restaurant","merchant": "Carbone NYC",       "country": "US"},
+    {"id": "txn-1012", "timestamp": "2026-04-28T16:00:00", "amount":-22000.0,
+     "category": "wire",      "merchant": "Wise (Singapore)",  "country": "SG"}
+    // ... 7 more routine transactions
+  ]
+}
+```
+
+Anomalies of interest the AnalyzerAgent surfaces from this batch:
+- `txn-1012` — extreme outlier amount + cross-border + above KYC threshold
+- `txn-1011` — within-category outlier (restaurant bill 10× the median)
+- `txn-1008` — off-hours timing (3:42 AM)
+
+## Sample Output
+
+Verbatim from `make run-cli CLIENT=C001 REVIEWER=auto` (auto-reviewer keeps
+all anomalies; an interactive HITL session would let the advisor Flag/Dismiss
+each one). Reproducible — values come from the deterministic detectors;
+free-text fields are LLM-generated and will vary in phrasing across runs.
+
+```jsonc
+{
+  "session_id": "s-20260520-013338",
   "client_id": "C001",
   "client_name": "Alex Chen",
   "report": {
-    "executive_summary": "...",
+    "executive_summary": "Alex Chen's recent transaction has raised concerns due to its high value and unusual timing, warranting further verification. The transaction amount is 3.1 standard deviations from the client's typical spending pattern and is an outlier within its category.",
     "top_concerns": [
-      "Cross-border transfer above KYC threshold ($22,000 wire to Singapore) -- cf. Firm Policy 4.2"
+      "Unusual transaction timing and high value",
+      "Transaction amount is 3.1 standard deviations from the client's typical spending pattern",
+      "Transaction is an outlier within its category (restaurant) with a value of $890.00"
     ],
     "recommended_actions": [
-      "Confirm beneficiary KYC before release",
-      "Document client's stated purpose for the wire",
-      "Supervisor sign-off per Title 31 CFR §1023"
+      "Verify the transaction with Alex Chen to ensure it is legitimate",
+      "Review Alex Chen's transaction history to identify any other unusual patterns",
+      "Consider implementing additional monitoring or alerts for high-value transactions"
     ],
     "overall_risk_level": "medium",
-    "confidence_score": 0.65,
-    "references_historical": false
+    "confidence_score": 0.62,
+    "references_historical": true
   },
   "anomalies": [
     {
@@ -500,26 +554,48 @@ make test                    # pytest  (26 tests)
       "transaction_id": "txn-1012",
       "type": "hybrid",
       "detector": "zscore_amount + rule:cross_border_high_value",
-      "score": 0.92,
+      "score": 0.62,
       "severity": "high",
-      "explanation": "Cross-border transaction ($22,000) to SG, above the $10k KYC scrutiny threshold.",
+      "explanation": "Transaction amount is 3.1 standard deviations from the client's typical spending pattern.",
+      "raw_signal": {
+        "zscore": -3.09,
+        "value": -22000.0,
+        "mean": -1481.83,
+        "std": 6642.10,
+        "cross_border_high_value": {"country": "SG", "home": "US", "amount": -22000.0}
+      },
+      "decision": "keep"
+    },
+    {
+      "id": "a-1011",
+      "transaction_id": "txn-1011",
+      "type": "statistical",
+      "detector": "iqr_per_category",
+      "score": 0.5,
+      "severity": "medium",
+      "explanation": "Transaction is an outlier within its category (restaurant): value $890.00 vs expected range.",
+      "raw_signal": {
+        "category": "restaurant", "value": -890.0,
+        "lower": -610.63, "upper": 234.38
+      },
       "decision": "keep"
     }
   ],
   "metadata": {
     "agents_executed": ["analyzer", "data_fetcher", "insight", "orchestrator"],
-    "llm_provider_used": "mock",
+    "llm_provider_used": "groq",
     "warnings": [],
     "hitl_triggered": true,
     "trace_summary": [
-      {"t": "+0ms",  "agent": "orchestrator",  "event": "session.start"},
-      {"t": "+3ms",  "agent": "data_fetcher",  "event": "agent.data_fetcher.complete"},
-      {"t": "+5ms",  "agent": "analyzer",      "event": "tool.calculate_zscore_outliers.call"},
-      {"t": "+6ms",  "agent": "analyzer",      "event": "tool.calculate_iqr_outliers.call"},
-      {"t": "+7ms",  "agent": "analyzer",      "event": "tool.evaluate_rules.call"},
-      {"t": "+8ms",  "agent": "analyzer",      "event": "tool.check_historical_context.call"},
-      {"t": "+9ms",  "agent": "analyzer",      "event": "tool.lookup_firm_policy.call"},
-      {"t": "+10ms", "agent": "orchestrator",  "event": "hitl.checkpoint.start"}
+      {"t": "+0ms",    "agent": "orchestrator", "event": "session.start"},
+      {"t": "+5ms",    "agent": "data_fetcher", "event": "agent.data_fetcher.complete"},
+      {"t": "+8ms",    "agent": "analyzer",     "event": "tool.check_historical_context.call"},
+      {"t": "+12ms",   "agent": "analyzer",     "event": "tool.calculate_zscore_outliers.call"},
+      {"t": "+15ms",   "agent": "analyzer",     "event": "tool.calculate_iqr_outliers.call"},
+      {"t": "+18ms",   "agent": "analyzer",     "event": "tool.evaluate_rules.call"},
+      {"t": "+22ms",   "agent": "analyzer",     "event": "tool.lookup_firm_policy.call"},
+      {"t": "+2700ms", "agent": "orchestrator", "event": "hitl.checkpoint.start"},
+      {"t": "+3460ms", "agent": "orchestrator", "event": "session.end"}
     ]
   }
 }

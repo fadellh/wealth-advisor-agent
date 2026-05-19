@@ -15,7 +15,7 @@ class StatsTool:
         self,
         records: list[Transaction],
         field: str = "amount",
-        threshold: float = 2.5,
+        threshold: float = 2.0,
     ) -> list[dict]:
         """Flag records whose |zscore| exceeds threshold."""
         if not records:

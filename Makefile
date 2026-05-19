@@ -1,4 +1,4 @@
-PYTHON ?= python3.12
+PYTHON ?= python3
 VENV := .venv
 PY := $(VENV)/bin/python
 PIP := $(VENV)/bin/pip
