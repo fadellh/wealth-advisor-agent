@@ -1,4 +1,6 @@
 """End-to-end orchestrator integration tests with mock tools and AutoReviewer."""
+import shutil
+
 import pytest
 
 from wealth_advisor.app import WealthAdvisorApp
@@ -7,12 +9,18 @@ from wealth_advisor.reviewers.auto_reviewer import AutoReviewer
 
 
 @pytest.fixture
-def app_with_real_fixtures(project_root):
-    """App pointed at the committed data/ fixtures, no LLM."""
+def app_with_real_fixtures(project_root, tmp_path):
+    """App pointed at a TMP copy of the committed data/ fixtures.
+
+    We copy fixtures so the orchestrator's ltm.save() does not pollute the
+    checked-in `data/long_term_memory.json`.
+    """
+    for name in ("clients.json", "transactions.json", "market_context.json", "long_term_memory.json"):
+        shutil.copy(project_root / "data" / name, tmp_path / name)
     return WealthAdvisorApp(
         reviewer=AutoReviewer(keep_if_at_least=Severity.MEDIUM),
         llm=None,
-        data_dir=project_root / "data",
+        data_dir=tmp_path,
     )
 
 
