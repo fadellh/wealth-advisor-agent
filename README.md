@@ -7,11 +7,16 @@ officer**, and produces an **audit-ready advisory record**.
 
 Built as a take-home assignment for an AI Engineer (Agent Systems) role.
 
-> **Design alignment:** the structural patterns here (supervised AI,
-> hub-and-spoke agent orchestration, tool-grounded reasoning, full audit
-> lineage) are modelled after the compliance-first AI pattern that
-> Acumen Strategy's **Glynac** product exemplifies for wealth management.
-> This is a take-home demonstration of those patterns, not a re-implementation.
+> **Design alignment:** Acumen Strategy sells four products to wealth
+> management firms — **Glynac** (compliance-first AI workspace),
+> **Tollbooth** (options automation), **Sylvan** (real estate income
+> platform), and **CWMU** (professional education). This take-home most
+> closely mirrors **Glynac** — specifically its Compliance Monitor / Risk
+> Alerting / supervised-AI components. The other three products are
+> out of scope. Glynac itself is dual-purpose (advisors for daily
+> workflow, compliance officers for supervisory review); my system
+> implements the advisor lens primarily, with the audit trail naturally
+> serving the compliance lens as well.
 
 ---
 
