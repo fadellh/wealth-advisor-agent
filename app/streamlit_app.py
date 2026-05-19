@@ -241,6 +241,28 @@ _DETECTOR_LABELS = {
     "rule:repeated_new_merchant": "Repeated transfers to a new beneficiary",
 }
 
+# Map detector string fragments to FirmPolicyTool topics so we can surface
+# the policy citation in the UI even when the agent didn't store it on the
+# anomaly itself.
+_DETECTOR_TO_POLICY_TOPIC = {
+    "rule:large_outflow": "large_outflow",
+    "rule:off_hours": "off_hours_activity",
+    "rule:cross_border_high_value": "cross_border_wire",
+    "rule:repeated_new_merchant": "repeated_new_merchant",
+}
+
+
+def _policy_snippet_for(anomaly) -> str | None:
+    """Best-effort policy citation for the most material rule on this anomaly."""
+    from wealth_advisor.tools.policy import FirmPolicyTool
+    tool = FirmPolicyTool()
+    for det_key, topic in _DETECTOR_TO_POLICY_TOPIC.items():
+        if det_key in anomaly.detector:
+            result = tool.lookup(topic)
+            if result.get("found"):
+                return result["snippet"]
+    return None
+
 
 def _humanize_detector(detector: str) -> str:
     """Turn 'zscore_amount + rule:cross_border_high_value' into a human-readable
@@ -469,12 +491,9 @@ def _ask_next_anomaly() -> None:
                 f"{txn.timestamp.strftime('%b %d, %Y')}"
             )
 
-    # If a firm policy was cited for any rule, surface the most relevant snippet
-    policy_line = ""
-    for key, signal in a.raw_signal.items():
-        if isinstance(signal, dict) and "snippet" in signal:
-            policy_line = f"\n\n📜 **Cited policy**: {signal['snippet']}"
-            break
+    # Surface a firm policy citation if any of the anomaly's rules has one.
+    policy_snippet = _policy_snippet_for(a)
+    policy_line = f"\n\n📜 **Cited policy**: {policy_snippet}" if policy_snippet else ""
 
     _ai(
         f"**Item {current} of {total}** — {sev_emoji} **{sev_word} priority** · {headline}"
