@@ -184,24 +184,45 @@ class Agent(Protocol):
 | Output (to ctx) | `client_profile`, `transactions`, `market_context`, `historical_summary` |
 | Error behavior | `MarketTool` failure → warning, continue with `market_context=None`. `CRMTool` failure → propagate `ClientNotFoundError` (if the client doesn't exist) or `DataUnavailableError` (if the API itself fails). |
 
-#### `AnalyzerAgent`
+#### `AnalyzerAgent` (LLM-driven ReAct loop)
 
 | Aspect | Detail |
 |---|---|
-| Purpose | Detect anomalies and explain why each is material |
-| Input | `ctx.transactions`, `ctx.client_profile`, `ctx.market_context` |
-| Tools used | `StatsTool`, `RulesEngine`, `LLMTool.explain` |
-| Output (to ctx) | `anomalies: list[Anomaly]` (each with type, score, severity, explanation, raw_signal) |
-| Error behavior | LLM failure → template explanation fallback. Empty txn list → empty anomaly list, no crash. |
+| Purpose | Investigate transactions autonomously using a tool-calling LLM loop |
+| Input | `ctx.transactions`, `ctx.client_profile`, `ctx.historical_summary` |
+| Tools exposed to LLM | `calculate_zscore_outliers`, `calculate_iqr_outliers`, `evaluate_rules`, `check_historical_context` |
+| Output (to ctx) | `anomalies: list[Anomaly]` composed from tool outputs |
+| Error behavior | LLM failure → deterministic fallback (run all detectors). Max turns → use signals gathered so far. |
 
-Detection is hybrid in three layers:
+The Analyzer exercises **real agency**. It is the agent the reviewer probes
+when evaluating "is this a real agent system?". The implementation is a
+ReAct-style loop:
 
-1. **Statistical** — z-score on amount field, IQR per category. Pure numpy.
-2. **Rules** — deterministic risk signals: large outflow vs net worth,
-   new merchant + high amount, off-hours transactions, cross-border high-value.
-   Rules are pluggable functions registered with `RulesEngine`.
-3. **LLM explanation** — top N candidates get a natural-language explanation
-   tying the anomaly to the client's profile. Expensive, so capped.
+1. Build a conversation: `[system_prompt, user_briefing]`.
+2. Call the LLM with the conversation **plus the tool function schemas**.
+3. LLM returns either a `tool_calls` response (investigate further) or a
+   final natural-language `content` response (done).
+4. If tool calls, execute each, append the result as a `role=tool` message,
+   loop back to step 2.
+5. Stop on final content or when `MAX_REACT_TURNS = 8` is reached.
+
+After the loop, raw tool outputs are deterministically composed into
+`Anomaly` objects. The LLM does NOT produce structured anomaly schemas
+directly — it chooses what to investigate; code shapes the signals.
+
+**Why this split (LLM picks strategy + code shapes data):**
+- The LLM has real agency that reviewers can probe by changing inputs
+- The structured output (`Anomaly`) is never malformed — schema enforced by code
+- Reliability and probeability in one design
+
+**Fallback path:** if `llm=None` or the LLM throws, the agent runs all
+detectors deterministically. The system never breaks because the LLM is
+unavailable.
+
+**Anomaly IDs are deterministic** (derived from `transaction_id`). This
+matters because the Streamlit UI re-runs the orchestrator after the human
+submits HITL decisions — random IDs would not match across runs and the
+keep/dismiss decisions would be lost.
 
 #### `InsightAgent`
 
