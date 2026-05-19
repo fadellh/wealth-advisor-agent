@@ -16,8 +16,11 @@ import streamlit as st
 
 from wealth_advisor.app import WealthAdvisorApp
 from wealth_advisor.errors import HITLPendingException
+from wealth_advisor.logging_config import setup_logging
 from wealth_advisor.reviewers.streamlit_reviewer import StreamlitReviewer
 from wealth_advisor.tools.llm import LLMTool, get_default_provider
+
+setup_logging(level="INFO")
 
 DATA_DIR = Path("data")
 

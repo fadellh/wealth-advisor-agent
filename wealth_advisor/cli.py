@@ -46,6 +46,9 @@ def _serialize(ctx, llm_provider_name: str | None = None) -> dict:
 
 
 def main() -> None:
+    from wealth_advisor.logging_config import setup_logging
+    setup_logging(level="INFO")
+
     parser = argparse.ArgumentParser(prog="wealth-advisor")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
