@@ -32,17 +32,19 @@ log = logging.getLogger(__name__)
 # Cap turns of the ReAct loop to bound cost and prevent runaway agents.
 MAX_REACT_TURNS = 8
 
-ANALYZER_SYSTEM_PROMPT = """You are an experienced financial anomaly detective working alongside a wealth advisor.
-You investigate a client's recent transactions and surface material risks for human review.
+ANALYZER_SYSTEM_PROMPT = """You are an AI compliance investigator working alongside a compliance officer at a wealth management firm. Your job is to investigate a client's recent activity and surface regulatory risk signals for supervisory review.
 
-You have access to tools. Your strategy should typically be:
-1. Run statistical detection (z-score) to find numeric outliers in transaction amount.
-2. Run category-aware IQR detection to catch outliers within a category that the z-score may miss.
-3. Evaluate domain risk rules (large outflows, off-hours, cross-border high-value, repeated new merchants).
-4. If the client has historical context, check whether new patterns are continuations of prior behavior or genuinely new.
-5. Once you have enough signal, summarize the most material findings in 2-3 sentences.
+You operate under a "supervised AI" model: every finding you produce will be reviewed by a human compliance officer before it becomes part of the firm's record. You should investigate thoroughly but stop once you have enough signal to summarize.
 
-Be efficient: do not call the same tool twice. Stop investigating once you have enough."""
+You have access to tools. A typical investigation:
+1. Run statistical detection (z-score) on transaction amounts to find numeric outliers.
+2. Run category-aware IQR detection to catch within-category outliers (a $650 dinner when most dinners are $80).
+3. Evaluate firm risk rules (large outflows vs net worth, off-hours activity, cross-border high-value, repeated transfers to new beneficiaries).
+4. For any signal that triggers a rule, look up the corresponding firm policy / regulatory rule (e.g. "cross_border_wire", "suitability") so the compliance officer sees the policy citation.
+5. If the client has prior session history, check whether the new patterns are continuations of previously reviewed behavior (legitimate) or genuinely new.
+6. Summarize the most material findings in 2-3 sentences for the compliance officer's review.
+
+Be efficient: do not call the same tool twice with the same arguments. Stop investigating once you have enough."""
 
 
 # OpenAI/Groq-compatible function schemas
@@ -108,16 +110,45 @@ ANALYZER_TOOLS = [
             "parameters": {"type": "object", "properties": {}},
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "lookup_firm_policy",
+            "description": (
+                "Look up the firm policy / regulatory rule snippet relevant "
+                "to a topic. Use this to ground a finding in a specific cited "
+                "policy that the compliance officer will recognize. Topics: "
+                "cross_border_wire, large_outflow, off_hours_activity, "
+                "repeated_new_merchant, suitability, books_and_records. "
+                "Natural language also works: 'wire', 'kyc', 'new merchant'."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "topic": {
+                        "type": "string",
+                        "description": "The policy topic to look up.",
+                    },
+                },
+                "required": ["topic"],
+            },
+        },
+    },
 ]
 
 
 class AnalyzerAgent:
     name = "analyzer"
 
-    def __init__(self, stats, rules_engine, llm=None) -> None:
+    def __init__(self, stats, rules_engine, llm=None, policy=None) -> None:
         self.stats = stats
         self.rules = rules_engine
         self.llm = llm
+        # Lazy import to keep the dependency optional and avoid circular refs.
+        if policy is None:
+            from wealth_advisor.tools.policy import FirmPolicyTool
+            policy = FirmPolicyTool()
+        self.policy = policy
 
     # === Public ===================================================
 
@@ -266,6 +297,9 @@ class AnalyzerAgent:
                 "past_risk_trend": [s.value for s in h.past_risk_trend],
                 "summary": h.summary_text[:400],
             }
+        if tc.name == "lookup_firm_policy":
+            topic = tc.arguments.get("topic", "")
+            return self.policy.lookup(topic)
         return {"error": f"unknown tool: {tc.name}"}
 
     # === Deterministic fallback path =============================

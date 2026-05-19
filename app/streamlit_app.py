@@ -251,9 +251,34 @@ def _handle_idle(user_text: str) -> None:
 def _handle_reviewing(user_text: str) -> None:
     decision = _parse_decision(user_text)
     if decision is None:
+        # Intent routing: treat the input as a free-form question about the
+        # current item or session. Answer via LLM with session context, then
+        # re-ask for the decision. This is the supervised-AI UX pattern:
+        # the compliance officer can probe the agent before deciding.
+        ctx = st.session_state.session_ctx
+        current = (
+            st.session_state.anomalies_queue[0]
+            if st.session_state.anomalies_queue else None
+        )
+        llm = LLMTool(provider=get_default_provider())
+        history_simple = [
+            {"role": m["role"], "content": m["content"]}
+            for m in st.session_state.messages
+            if "content" in m and not m.get("type")
+        ]
+        focus = ""
+        if current is not None:
+            focus = (
+                f"\n\nContext: the compliance officer is currently reviewing "
+                f"item {current.detector} (severity {current.severity.value}, "
+                f"score {current.score:.2f}, transaction {current.transaction_id}). "
+                f"Answer their question, then they will keep or dismiss."
+            )
+        answer = llm.answer_question(ctx, user_text + focus, history_simple)
+        _ai(answer)
         _ai(
-            "Please reply **keep** or **dismiss**. "
-            "(You can also type **skip** to dismiss all remaining.)"
+            "Back to the review — should I **keep** or **dismiss** this item? "
+            "(or **skip** to dismiss the rest)"
         )
         return
 

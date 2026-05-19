@@ -145,6 +145,7 @@ class MockProvider:
             "calculate_iqr_outliers",
             "evaluate_rules",
             "check_historical_context",
+            "lookup_firm_policy",  # cite policy for any rules that fired
             None,  # final answer
         ]
         # Filter to tools that exist on this agent
@@ -181,6 +182,8 @@ class MockProvider:
             return {}
         if tool_name == "check_historical_context":
             return {}
+        if tool_name == "lookup_firm_policy":
+            return {"topic": "cross_border_wire"}
         return {}
 
 
