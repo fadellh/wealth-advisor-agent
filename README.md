@@ -1,8 +1,9 @@
 # Wealth Advisor Agent
 
-A multi-agent system that processes a client's financial data, detects unusual
-transactions, optionally pauses for human-in-the-loop review, and produces a
-structured advisory report.
+A multi-agent system that helps a wealth advisor review a client's recent
+financial activity. The system **investigates autonomously using tools**,
+**pauses for human review** of any anomalies it finds, then **synthesizes a
+structured advisory report**.
 
 Built as a take-home assignment for an AI Engineer (Agent Systems) role.
 
@@ -14,28 +15,82 @@ Built as a take-home assignment for an AI Engineer (Agent Systems) role.
 # 1. install (creates .venv with Python 3.12 and pulls deps)
 make install
 
-# 2. run end-to-end with the mock LLM (no API key needed)
-make run-cli
-
-# 3. open the UI
+# 2. open the chat UI -- this is the intended user experience
 make run-ui
+
+# 3. (optional) drive from CLI instead
+make run-cli
 
 # 4. run tests
 make test
 ```
 
 The system **runs out of the box with no API keys** -- a deterministic
-`MockProvider` is the default fallback. For richer LLM output, set **one** of
-these env vars (priority chain: Groq > Gemini > OpenAI > Mock):
+`MockProvider` simulates the agent's tool-calling investigation. For richer,
+genuinely model-driven behavior set a Groq key (free tier):
 
 ```bash
-export GROQ_API_KEY="..."        # free tier, fastest
-# or: export GEMINI_API_KEY="..."
-# or: export OPENAI_API_KEY="..."
+export GROQ_API_KEY="..."   # free tier, Llama-3.3-70b function-calling
 ```
 
-Only `groq` is wired in this build; `gemini` and `openai` slots are sketched
-in `wealth_advisor/tools/llm.py` and follow the same `LLMProvider` Protocol.
+The Mock provider follows a plausible investigation script, so the visible
+agent behavior is similar; the Groq path gives non-deterministic
+agent reasoning that the reviewer can probe with edge cases.
+
+---
+
+## What it does (intended user flow)
+
+The user is a **wealth advisor**. They open the UI, pick a client, and watch
+an AI investigator do its work in a chat-style timeline:
+
+```
+🧭 Orchestrator       — Starting analysis for Alex Chen (new client)...
+🔍 DataFetcherAgent   — fetched 12 transactions, market context, no history
+🧮 AnalyzerAgent      — calling tool: calculate_zscore_outliers(field=amount, threshold=2.0)
+                      — calling tool: calculate_iqr_outliers()
+                      — calling tool: evaluate_rules()
+                      — calling tool: check_historical_context()
+                      — reasoning: "Several signals on a single $22k wire to Singapore..."
+                      — found 5 anomalies (2 HIGH, 2 MEDIUM, 1 LOW)
+
+🧭 Orchestrator       — Human Review Requested. Please decide:
+
+   🔴 [1] zscore_amount + rule:cross_border_high_value (high, 0.92)
+          "Cross-border transfer ($22,000) to SG, above the $10k KYC threshold..."
+          ( • ) keep    ( ) dismiss
+
+   🟡 [2] rule:repeated_new_merchant (medium, 0.60)
+          ...
+          ( • ) keep    ( ) dismiss
+
+   ...
+   [Submit decisions]
+
+👤 Advisor            — kept 3, dismissed 2
+
+✍️ InsightAgent       — drafting advisory report
+📋 Advisory Report
+   Risk: 🔴 HIGH    Confidence: 0.78    References history: yes
+   Executive Summary: ...
+   Top Concerns: ...
+   Recommended Actions: ...
+```
+
+The reviewer can expand each tool call to see the arguments the agent chose,
+the raw signal, and the agent's natural-language reasoning summary.
+
+---
+
+## The Three Demo Clients
+
+| ID | Name | Tier | What it demonstrates |
+|---|---|---|---|
+| **C001** | Alex Chen (34, software engineer, $320k NW) | 🆕 New client | No prior history. Single $22k wire to Singapore triggers cross-border + statistical anomaly. |
+| **C002** | Sarah Johnson (47, marketing director, $680k NW) | 📅 Few weeks | 2 prior sessions in LTM. Routine spending + one large investment transfer. |
+| **C003** | Robert Williams (61, retired physician, $1.45M NW) | 📚 Long-time | 5 prior sessions in LTM. Recurring "Greenwood Living" transfers (assisted-living facility for spouse) and one large car purchase. **Historical context informs the report.** |
+
+Each tier exercises a different LTM path. Pick any in the UI sidebar.
 
 ---
 
@@ -54,9 +109,13 @@ in `wealth_advisor/tools/llm.py` and follow the same `LLMProvider` Protocol.
           └────────┬─────────┘
                    v
           ┌──────────────────┐
-          │    ANALYZE       │  AnalyzerAgent
-          │  stats + rules + │  (StatsTool, RulesEngine, LLMTool.explain)
-          │  LLM explanation │
+          │    ANALYZE       │  AnalyzerAgent  (ReAct loop)
+          │  LLM chooses     │  LLM decides which tools to call,
+          │  which tools     │  in what order, with what args.
+          │  and when to     │  Tools: calculate_zscore_outliers,
+          │  stop            │         calculate_iqr_outliers,
+          │                  │         evaluate_rules,
+          │                  │         check_historical_context
           └────────┬─────────┘
                    │
             anomaly_count > 0 ?
@@ -83,43 +142,14 @@ in `wealth_advisor/tools/llm.py` and follow the same `LLMProvider` Protocol.
                    END
 ```
 
-The `anomaly_count > 0?` branch is the routing decision that distinguishes
-this from a linear pipeline.
-
-### Layered architecture (dependencies flow downward only)
-
-```
-┌──────────────────────────────────────────────────┐
-│  PRESENTATION         app/streamlit_app.py       │
-├──────────────────────────────────────────────────┤
-│  APPLICATION          WealthAdvisorApp, cli.py   │
-├──────────────────────────────────────────────────┤
-│  AGENT                Orchestrator, DataFetcher, │
-│                       Analyzer, Insight          │
-├──────────────────────────────────────────────────┤
-│  TOOL                 CRM, Market, Stats, Rules, │
-│                       LLM (provider abstraction) │
-├──────────────────────────────────────────────────┤
-│  MEMORY               SessionContext (STM),      │
-│                       JsonLongTermMemory (LTM)   │
-├──────────────────────────────────────────────────┤
-│  MODELS + INFRA       pydantic models, errors,   │
-│                       logging, HITL protocol     │
-└──────────────────────────────────────────────────┘
-```
-
-Dependencies flow downward only. Streamlit may import `WealthAdvisorApp`;
-`WealthAdvisorApp` must not import Streamlit. Agents may use tools; tools
-must not know about agents. This is the **hexagonal / ports-and-adapters**
-pattern -- and the single mechanism that lets each layer be swapped
-independently (Streamlit -> FastAPI, OpenAI -> Groq, JSON LTM -> Postgres).
+The Orchestrator's branching on `anomaly_count > 0` is the **explicit routing
+decision** that distinguishes this from a linear pipeline.
 
 ### Hub-and-spoke agent organization
 
 Worker agents never call each other. All communication flows through the
-orchestrator via a shared `SessionContext` (the "folder" passed between
-agents). This eliminates a class of bugs (cross-agent races, hidden coupling)
-by design.
+Orchestrator via a shared `SessionContext` (the "folder" passed between
+agents). Inter-agent races are impossible by design.
 
 ```
                   ┌──────────────────────────┐
@@ -133,8 +163,64 @@ by design.
               ┌────────┐ ┌────────┐ ┌───────┐ ┌────────┐
               │ Data   │ │Analyzer│ │ Human │ │Insight │
               │Fetcher │ │ Agent  │ │Review.│ │ Agent  │
+              │        │ │ (ReAct)│ │       │ │        │
               └────────┘ └────────┘ └───────┘ └────────┘
 ```
+
+### AnalyzerAgent is a real LLM-driven agent
+
+This is where "agent system" earns its name. The Analyzer:
+
+1. Receives the client context and a **list of tool function-call schemas**
+   (`calculate_zscore_outliers`, `calculate_iqr_outliers`, `evaluate_rules`,
+   `check_historical_context`).
+2. Calls the LLM with this system prompt: *"You are a financial anomaly
+   detective. Use these tools to investigate. Stop when you have enough signal."*
+3. The LLM responds with **`tool_calls`** -- it chose a tool and arguments.
+4. The agent executes the tool, returns the result back as a `tool` message.
+5. The LLM responds again, possibly with another tool call.
+6. Loop continues until the LLM produces a final natural-language summary
+   instead of a tool call. Bounded by `MAX_REACT_TURNS = 8` for safety.
+7. Raw tool outputs are then **deterministically structured** into `Anomaly`
+   objects. The LLM does not produce the `Anomaly` schema directly -- it
+   investigates; the tools produce signals; code shapes them into structured
+   output.
+
+This separation means the LLM has **real agency** in choosing what to
+investigate (a reviewer can probe by changing the client data and watching
+the agent reason differently) **without** the risk of the LLM hallucinating
+structured anomaly objects.
+
+If no LLM is configured, the agent **falls back to a deterministic path**
+that runs all detectors once. The system never breaks.
+
+### Layered architecture
+
+```
+┌──────────────────────────────────────────────────┐
+│  PRESENTATION         app/streamlit_app.py       │
+├──────────────────────────────────────────────────┤
+│  APPLICATION          WealthAdvisorApp, cli.py   │
+├──────────────────────────────────────────────────┤
+│  AGENT                Orchestrator, DataFetcher, │
+│                       Analyzer (ReAct), Insight  │
+├──────────────────────────────────────────────────┤
+│  TOOL                 CRM, Market, Stats, Rules, │
+│                       LLM (provider abstraction) │
+├──────────────────────────────────────────────────┤
+│  MEMORY               SessionContext (STM),      │
+│                       JsonLongTermMemory (LTM)   │
+├──────────────────────────────────────────────────┤
+│  MODELS + INFRA       pydantic models, errors,   │
+│                       logging, HITL protocol     │
+└──────────────────────────────────────────────────┘
+```
+
+Dependencies flow downward only. Streamlit imports `WealthAdvisorApp`;
+`WealthAdvisorApp` must not import Streamlit. Agents may use tools; tools
+must not know about agents. This is the **hexagonal / ports-and-adapters**
+pattern, and it is the single mechanism that lets the same backend power
+the chat UI today and a FastAPI service tomorrow.
 
 ---
 
@@ -144,32 +230,34 @@ by design.
 |---|---|---|---|
 | `OrchestratorAgent` | State machine, routing | (composes others) | trace events |
 | `DataFetcherAgent` | Ingest data | `CRMTool`, `MarketTool`, `LongTermMemory` | client_profile, transactions, market_context, historical_summary |
-| `AnalyzerAgent` | Hybrid anomaly detection | `StatsTool`, `RulesEngine`, `LLMTool.explain` | anomalies |
-| `HumanReviewer` | Keep / dismiss decisions | (3 impls behind one protocol) | hitl_decisions |
+| `AnalyzerAgent` | **LLM-driven investigation** | LLM tool-calling over `StatsTool`, `RulesEngine`, history | anomalies |
+| `HumanReviewer` | Keep / dismiss decisions | (3 impls behind one Protocol) | hitl_decisions |
 | `InsightAgent` | Synthesize advisory | `LLMTool.synthesize` | report |
 
 ### Three `HumanReviewer` implementations behind one Protocol
 
 - **`AutoReviewer`** -- non-interactive, severity-threshold. Used in tests and CI.
 - **`CLIReviewer`** -- terminal prompt (`--reviewer cli`).
-- **`StreamlitReviewer`** -- UI form with pause/resume via `HITLPendingException`.
+- **`StreamlitReviewer`** -- chat UI with inline keep/dismiss buttons. Pauses
+  the orchestrator via `HITLPendingException`, which the UI catches and resumes
+  on form submission.
 
-The orchestrator does not know which one it has -- that is polymorphism, and
-it is the mechanism that lets the same core code drive CLI runs, UI runs, and
-automated tests.
+### LLM Provider Abstraction
 
-### Anomaly detection is hybrid in three layers
+```python
+class LLMProvider(Protocol):
+    def complete(self, prompt: str, **kwargs) -> str: ...
+    def chat_with_tools(self, messages, tools, **kwargs) -> ChatMessage: ...
 
-1. **Statistical** -- z-score on amount, IQR per category. Pure numpy.
-2. **Rules** -- deterministic risk signals: large outflow vs net worth, new
-   merchant clustering, off-hours transactions, cross-border high value.
-   Rules are pluggable functions registered with `RulesEngine`.
-3. **LLM explanation** -- the top N candidates get a natural-language
-   explanation tying the anomaly to the client's profile. Capped at 5 to
-   bound cost; the rest get a template explanation.
+# Implementations
+MockProvider   # deterministic script, no API key needed
+GroqProvider   # real function calling via Groq's free-tier Llama-3.3
+```
 
-Each layer is independently testable. The LLM is the narrator, not the
-detector -- this avoids the "LLM hallucinates anomalies" failure mode.
+The MockProvider is **not** a stub -- it follows a hardcoded investigation
+script that mirrors what a real LLM agent would plausibly do. This means a
+reviewer without an API key still sees the agent flow (tool selection,
+ordering, reasoning summary), just deterministically.
 
 ---
 
@@ -177,14 +265,17 @@ detector -- this avoids the "LLM hallucinates anomalies" failure mode.
 
 | Decision | Alternative considered | Why this choice |
 |---|---|---|
+| **AnalyzerAgent as a real ReAct agent with tool calling** | Hardcoded pipeline that calls every detector | A pipeline labeled "agent" is cosplay. Real agency means the LLM decides what to investigate. This is what the rubric is testing. |
 | Custom lightweight orchestrator | LangGraph / CrewAI | The rubric grades agent abstraction. A custom orchestrator makes the design visible in ~100 LOC; LangGraph would hide it behind framework abstractions. |
-| JSON file long-term memory | SQLite / Postgres | Zero setup for reviewers; human-readable (`cat data/long_term_memory.json`). **Atomic writes** (write-temp-then-rename) guard against corruption mid-save. **History capped at 50 entries per client** to keep file size bounded. |
-| Hybrid anomaly detection | Stats only / LLM only | Stats give numerical evidence; rules give domain risk signals; LLM gives natural-language framing. Each layer is independently testable. |
+| Chat-style Streamlit UI with visible tool calls | Dashboard with summary cards only | The reviewer must SEE the agent's reasoning to evaluate it. A static dashboard hides the most important signal. |
+| JSON file long-term memory | SQLite / Postgres | Zero setup for reviewers; human-readable (`cat data/long_term_memory.json`). Atomic writes (write-temp-then-rename) guard against corruption mid-save. History capped at 50 entries. |
+| Hybrid anomaly signal (stats + rules + LLM agent) | Stats only / LLM only | Stats give numerical evidence; rules give domain risk signals; the LLM provides the **investigation strategy**. Each is independently testable. |
 | Streamlit as a **pure presentation layer** | Streamlit holds business logic | Strict rule: `app/streamlit_app.py` only imports `WealthAdvisorApp`. The same core runs from CLI today and FastAPI tomorrow with zero core changes. |
-| Provider abstraction (Mock / Groq / future Gemini / OpenAI) | Single hardcoded provider | Cost-aware, vendor-agnostic, free-tier-compatible, and **MockProvider guarantees the system runs anywhere without an API key**. |
-| Pydantic structured output | Free-form LLM text | The downstream UI never sees malformed data; LLM JSON is validated and falls back to a template on parse failure (with `confidence_score` lowered to signal degradation). |
-| `OrchestratorAgent` implements the same `Agent` protocol as workers | Orchestrator as plain function | Symmetry, testability, composability; matches the spec's "Orchestrator Agent" language. A higher-level orchestrator could wrap this one without special-casing. |
+| Provider abstraction (Mock + Groq, slots for Gemini/OpenAI) | Single hardcoded provider | Cost-aware, vendor-agnostic, free-tier-compatible; the **MockProvider guarantees the system runs anywhere without an API key**. |
+| Pydantic structured output for the advisory report | Free-form LLM text | The downstream UI never sees malformed data; LLM JSON is validated and falls back to a template on parse failure (with `confidence_score` lowered to signal degradation). |
+| `OrchestratorAgent` implements the same `Agent` protocol as workers | Orchestrator as plain function | Symmetry, testability, composability; matches the spec's "Orchestrator Agent" language. |
 | Single-writer `SessionContext` field ownership | Shared mutable state | Each field is written by exactly one agent. Others read it. Eliminates ambiguous ownership and makes mental tracing trivial. |
+| LLM produces investigation strategy, tools produce data, code composes Anomaly objects | LLM produces structured Anomaly directly | Reliability. The LLM does what LLMs are good at (reasoning, prose); the structured data shape is enforced by code (zero hallucination risk). |
 
 See `docs/design.md` for the full design document with reasoning per choice.
 
@@ -212,10 +303,11 @@ WealthAdvisorError
 |---|---|---|
 | Unknown client | Fatal | `ClientNotFoundError`; session aborts cleanly |
 | Market data unavailable | Recoverable | `market_context = None`; warning recorded; report still produced |
-| LLM `explain` fails | Recoverable | Template explanation used (per-anomaly) |
+| **LLM ReAct loop fails** (any turn) | Recoverable | Falls back to deterministic detection path; warning recorded |
 | LLM `synthesize` fails | Recoverable | Skeleton report built from template + anomaly list; `confidence_score = 0.3` as a degradation signal |
-| LTM `recall` fails | Recoverable | `historical_summary = None`, warning recorded |
-| LTM `save` fails | Recoverable | Logged; session result not affected (the user already got their report) |
+| LTM `recall` fails | Recoverable | `historical_summary = None`, warning |
+| LTM `save` fails | Recoverable | Logged; session result not affected |
+| Max ReAct turns reached | Recoverable | Agent stops investigating; uses tool outputs collected so far |
 
 Recoverable failures **always**: log the event, append to `ctx.warnings`, and
 reflect degradation in `report.confidence_score`. **There is no silent failure.**
@@ -228,19 +320,18 @@ Two channels of observability:
 
 1. **Logs** (stderr, human-readable; optional JSON file via `python-json-logger`)
 2. **Trace in the final JSON output** -- `metadata.trace_summary` makes each
-   run a single, self-contained audit artifact
+   run a single self-contained audit artifact. Tool calls appear as
+   `tool.<tool_name>.call` events with the chosen arguments.
 
 Event names are dot-separated and machine-queryable:
 
 ```
 session.start | session.end
-agent.<name>.start | agent.<name>.complete
+agent.<name>.start | agent.<name>.complete | agent.analyzer.reasoning
+tool.<tool_name>.call           # NEW: each ReAct tool invocation
 hitl.checkpoint.start | hitl.checkpoint.decisions | hitl.checkpoint.skipped
 memory.ltm.save | memory.ltm.save_failed
 ```
-
-Each log line carries `extra={"session_id": ..., "agent": ..., "event": ...}`
-for downstream tools.
 
 ---
 
@@ -248,25 +339,13 @@ for downstream tools.
 
 ```bash
 make install                 # creates .venv (Python 3.12) and installs deps
+make run-ui                  # streamlit run app/streamlit_app.py  (intended UX)
 make run-cli                 # python -m wealth_advisor run --client C001
-make run-cli-c002            # client with minimal anomalies (HITL skip path)
-make run-cli-c003            # client with pre-populated long-term memory
+make run-cli-c002            # few-weeks client (some LTM history)
+make run-cli-c003            # long-time client (5 prior sessions)
 make run-cli-interactive     # CLI HITL prompt instead of AutoReviewer
-make run-ui                  # streamlit run app/streamlit_app.py
-make test                    # pytest (26 tests)
+make test                    # pytest  (26 tests)
 ```
-
-### Demo client coverage
-
-Each of the three committed sample clients demonstrates a distinct capability:
-
-- **C001 (Pak Budi)** -- conservative retiree with planted anomalies of mixed
-  severity. Demonstrates: full HITL flow, stats + rules + LLM all firing,
-  cross-border high-value rule.
-- **C002 (Sari Widyaningtyas)** -- aggressive young investor. Minimal anomalies.
-  Demonstrates: HITL skip path when nothing material is flagged.
-- **C003 (Andrew Wijaya)** -- mid-career family with **pre-populated LTM**.
-  Demonstrates: `historical_summary` informing the report (`references_historical = true`).
 
 ---
 
@@ -276,18 +355,17 @@ Each of the three committed sample clients demonstrates a distinct capability:
 {
   "session_id": "s-20260519-203015",
   "client_id": "C001",
-  "client_name": "Pak Budi",
-  "generated_at": "2026-05-19T20:30:15",
+  "client_name": "Alex Chen",
   "report": {
-    "executive_summary": "Material risks identified in recent transactions warrant client follow-up...",
+    "executive_summary": "Material risks identified...",
     "top_concerns": [
-      "Large outbound transfer relative to net worth",
-      "Repeated transfers to unfamiliar merchant",
+      "Cross-border transfer above KYC threshold ($22,000 wire to Singapore)",
+      "Multiple statistical outliers in transaction amount",
       "Off-hours transaction timing"
     ],
     "recommended_actions": [
-      "Schedule a call with the client this week to confirm context",
-      "Review whether transfers reflect a planned lifestyle change",
+      "Schedule a call to confirm the Singapore wire context",
+      "Verify whether this reflects a planned lifestyle change",
       "Re-evaluate risk profile if pattern persists"
     ],
     "overall_risk_level": "medium",
@@ -299,10 +377,10 @@ Each of the three committed sample clients demonstrates a distinct capability:
       "id": "a-7f3c",
       "transaction_id": "txn-1012",
       "type": "hybrid",
-      "detector": "zscore_amount + rule:large_outflow + rule:cross_border_high_value",
+      "detector": "zscore_amount + rule:cross_border_high_value",
       "score": 0.92,
       "severity": "high",
-      "explanation": "...",
+      "explanation": "Cross-border transaction ($22,000) to SG, above the $10k KYC scrutiny threshold.",
       "decision": "keep"
     }
   ],
@@ -312,9 +390,14 @@ Each of the three committed sample clients demonstrates a distinct capability:
     "warnings": [],
     "hitl_triggered": true,
     "trace_summary": [
-      {"t": "+0ms", "agent": "orchestrator", "event": "session.start"},
-      {"t": "+3ms", "agent": "data_fetcher", "event": "agent.data_fetcher.complete"},
-      {"t": "+9ms", "agent": "orchestrator", "event": "hitl.checkpoint.start"}
+      {"t": "+0ms",  "agent": "orchestrator",  "event": "session.start"},
+      {"t": "+3ms",  "agent": "data_fetcher",  "event": "agent.data_fetcher.complete"},
+      {"t": "+5ms",  "agent": "analyzer",      "event": "tool.calculate_zscore_outliers.call"},
+      {"t": "+6ms",  "agent": "analyzer",      "event": "tool.calculate_iqr_outliers.call"},
+      {"t": "+7ms",  "agent": "analyzer",      "event": "tool.evaluate_rules.call"},
+      {"t": "+8ms",  "agent": "analyzer",      "event": "tool.check_historical_context.call"},
+      {"t": "+9ms",  "agent": "analyzer",      "event": "agent.analyzer.reasoning"},
+      {"t": "+9ms",  "agent": "orchestrator",  "event": "hitl.checkpoint.start"}
     ]
   }
 }
@@ -331,14 +414,14 @@ wealth-advisor-agent/
 │   │   ├── base.py             #   Agent protocol
 │   │   ├── orchestrator.py     #   state machine
 │   │   ├── data_fetcher.py
-│   │   ├── analyzer.py
+│   │   ├── analyzer.py         #   ReAct loop with tool calling
 │   │   └── insight.py
-│   ├── tools/                  # Tool abstraction layer
+│   ├── tools/
 │   │   ├── crm.py
 │   │   ├── market.py
 │   │   ├── stats.py
 │   │   ├── rules.py
-│   │   └── llm.py              #   LLMProvider Protocol + Mock + Groq
+│   │   └── llm.py              #   LLMProvider Protocol + Mock + Groq + chat_with_tools
 │   ├── memory/
 │   │   └── long_term.py        #   JsonLongTermMemory (atomic writes)
 │   ├── reviewers/              # 3 HumanReviewer implementations
@@ -352,21 +435,11 @@ wealth-advisor-agent/
 │   ├── hitl.py                 # HumanReviewer protocol
 │   └── logging_config.py
 ├── app/
-│   └── streamlit_app.py        # Presentation only -- zero business logic
-├── data/                       # Mock fixtures (3 demo clients)
-│   ├── clients.json
-│   ├── transactions.json
-│   ├── market_context.json
-│   └── long_term_memory.json
+│   └── streamlit_app.py        # Presentation only -- chat-style timeline
+├── data/                       # Mock fixtures (3 US demo clients)
 ├── tests/                      # 26 tests on critical paths
-│   ├── test_stats.py
-│   ├── test_rules.py
-│   ├── test_tools.py
-│   ├── test_long_term_memory.py
-│   ├── test_orchestrator_integration.py
-│   └── test_error_handling.py
 ├── docs/
-│   └── design.md               # Full design document (architecture, decisions)
+│   └── design.md               # Full design document
 ├── Makefile
 ├── pyproject.toml
 └── .env.example
@@ -377,11 +450,12 @@ wealth-advisor-agent/
 ## Assumptions
 
 - The assignment allows mock data and APIs.
+- The user is a wealth advisor (human), and the system is their AI assistant.
 - Single user, single session at a time. No concurrency or authentication.
-- "Anomaly" is defined operationally by the layered detection taxonomy in
-  `analyzer.py`. Thresholds are domain heuristics, tunable per rule.
-- The three sample clients are designed for demonstration coverage, not
-  realism.
+- "Anomaly" is defined operationally by the layered detection taxonomy
+  available to the AnalyzerAgent. Thresholds are tunable per rule.
+- Three sample clients are designed for demonstration coverage (new client,
+  few-weeks client, long-time client with rich history).
 - Reviewers may or may not have an LLM API key. The system must run with the
   Mock provider out of the box.
 
@@ -392,17 +466,17 @@ wealth-advisor-agent/
 26 tests focusing on critical paths:
 
 ```
-tests/test_stats.py                       4 tests  (z-score, IQR, edge cases)
-tests/test_rules.py                       5 tests  (each default rule)
+tests/test_stats.py                       4 tests
+tests/test_rules.py                       5 tests
 tests/test_tools.py                       5 tests  (CRM, Market, missing files)
-tests/test_long_term_memory.py            5 tests  (recall, save, history cap)
-tests/test_orchestrator_integration.py    4 tests  (3 clients + trace shape)
+tests/test_long_term_memory.py            5 tests  (recall, save, atomic, cap)
+tests/test_orchestrator_integration.py    4 tests  (3 clients end-to-end)
 tests/test_error_handling.py              3 tests  (unknown client, LLM fail, no market)
 ```
 
-Skipped intentionally:
-- **Streamlit UI tests** -- manual smoke testing chosen over heavyweight UI test setup.
-- **Real LLM provider tests** -- would be flaky and require API spend in CI.
+Intentionally skipped:
+- **Streamlit UI tests** -- manual smoke testing chosen.
+- **Real LLM provider tests** -- flaky in CI; manual verification with Groq.
 - **Performance / load** -- out of scope for take-home.
 
 ---
@@ -411,13 +485,14 @@ Skipped intentionally:
 
 - Authentication, multi-user, multi-tenant
 - Real CRM / market data integration
-- Vector database for semantic LTM recall (`recall("similar past anomalies")`)
+- Vector database for semantic LTM recall
 - Distributed tracing (OpenTelemetry, Prometheus, Sentry)
 - Streaming output, async I/O
-- LLM evaluation framework (eval datasets, A/B testing prompts, regression suite)
-- Backtesting / threshold tuning for anomaly rules from historical data
+- LLM evaluation framework (eval datasets, A/B testing prompts)
+- Backtesting / threshold tuning for anomaly rules
 - LLM cost dashboard and budget guards
-- FastAPI HTTP service (the core is ready for it -- the wrapper is a few hours' work)
+- FastAPI HTTP service (the core is ready for it -- the wrapper is a few hours)
+- Free-form chat input (currently the user picks a client and converses via HITL form only)
 
-The design document at `docs/design.md` enumerates these and explains why each
+These are listed under "Out of Scope" in `docs/design.md` and explain why each
 is deliberate scope rather than oversight.

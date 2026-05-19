@@ -20,7 +20,6 @@ from __future__ import annotations
 import json
 import logging
 import time
-import uuid
 from datetime import datetime
 
 from wealth_advisor.errors import LLMError
@@ -298,9 +297,10 @@ class AnalyzerAgent:
 
         for z in z_outliers:
             tid = z["transaction_id"]
-            a_id = str(uuid.uuid4())[:8]
+            a_id = _deterministic_id(tid)
             anomalies[tid] = Anomaly(
-                id=a_id, transaction_id=tid,
+                id=a_id,
+                transaction_id=tid,
                 type="statistical", detector="zscore_amount",
                 score=min(abs(z["zscore"]) / 5.0, 1.0),
                 severity=Severity.HIGH if abs(z["zscore"]) > 3 else Severity.MEDIUM,
@@ -318,7 +318,7 @@ class AnalyzerAgent:
                 anomalies[tid].detector += " + iqr_per_category"
                 anomalies[tid].raw_signal.update({"iqr": i})
             else:
-                a_id = str(uuid.uuid4())[:8]
+                a_id = _deterministic_id(tid)
                 anomalies[tid] = Anomaly(
                     id=a_id, transaction_id=tid,
                     type="statistical", detector="iqr_per_category",
@@ -342,7 +342,7 @@ class AnalyzerAgent:
                 )
                 anomalies[tid].raw_signal.update({hit["rule"]: hit["detail"]})
             else:
-                a_id = str(uuid.uuid4())[:8]
+                a_id = _deterministic_id(tid)
                 anomalies[tid] = Anomaly(
                     id=a_id, transaction_id=tid,
                     type="rule", detector=f"rule:{hit['rule']}",
@@ -395,6 +395,18 @@ def _rule_explanation(rule: str, detail: dict) -> str:
             f"this is an expected new recurring relationship."
         )
     return f"Rule '{rule}' triggered: {detail}"
+
+
+def _deterministic_id(transaction_id: str) -> str:
+    """Stable Anomaly.id derived from transaction_id.
+
+    Important: we re-run the orchestrator across HITL pause/resume in the
+    Streamlit UI, so anomaly IDs MUST be deterministic across runs. Otherwise
+    the keep/dismiss decisions captured before the pause can't be matched
+    against the anomalies surfaced after the pause.
+    """
+    base = transaction_id.removeprefix("txn-")
+    return f"a-{base}"
 
 
 def _truncate_for_llm(result, cap: int = 2000) -> str:
