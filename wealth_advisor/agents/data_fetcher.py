@@ -6,7 +6,7 @@ import time
 from datetime import datetime
 
 from wealth_advisor.errors import MarketDataUnavailable
-from wealth_advisor.models import SessionContext, TraceEvent
+from wealth_advisor.models import SessionContext, TraceEvent, emit_trace
 
 log = logging.getLogger(__name__)
 
@@ -21,7 +21,7 @@ class DataFetcherAgent:
 
     def run(self, ctx: SessionContext) -> SessionContext:
         t0 = time.perf_counter()
-        ctx.trace.append(TraceEvent(
+        emit_trace(ctx, TraceEvent(
             timestamp=datetime.now(), agent=self.name, event="agent.data_fetcher.start"
         ))
 
@@ -48,7 +48,7 @@ class DataFetcherAgent:
             ctx.warnings.append("ltm_recall_failed")
             log.warning("ltm.recall_failed", extra={"session_id": ctx.session_id, "error": str(e)})
 
-        ctx.trace.append(TraceEvent(
+        emit_trace(ctx, TraceEvent(
             timestamp=datetime.now(),
             agent=self.name,
             event="agent.data_fetcher.complete",

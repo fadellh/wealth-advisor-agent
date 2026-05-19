@@ -23,7 +23,7 @@ import time
 from datetime import datetime
 
 from wealth_advisor.errors import LLMError
-from wealth_advisor.models import Anomaly, SessionContext, Severity, TraceEvent
+from wealth_advisor.models import Anomaly, SessionContext, Severity, TraceEvent, emit_trace
 from wealth_advisor.tools.llm import ChatMessage, ToolCall
 
 log = logging.getLogger(__name__)
@@ -154,7 +154,7 @@ class AnalyzerAgent:
 
     def run(self, ctx: SessionContext) -> SessionContext:
         t0 = time.perf_counter()
-        ctx.trace.append(TraceEvent(
+        emit_trace(ctx, TraceEvent(
             timestamp=datetime.now(), agent=self.name, event="agent.analyzer.start"
         ))
 
@@ -168,7 +168,7 @@ class AnalyzerAgent:
                 ctx.warnings.append(f"analyzer_llm_fallback: {e}")
                 ctx = self._run_deterministic(ctx)
 
-        ctx.trace.append(TraceEvent(
+        emit_trace(ctx, TraceEvent(
             timestamp=datetime.now(),
             agent=self.name,
             event="agent.analyzer.complete",
@@ -201,7 +201,8 @@ class AnalyzerAgent:
                 break
 
             for tc in resp.tool_calls:
-                ctx.trace.append(TraceEvent(
+                tool_t0 = time.perf_counter()
+                emit_trace(ctx, TraceEvent(
                     timestamp=datetime.now(),
                     agent=self.name,
                     event=f"tool.{tc.name}.call",
@@ -220,6 +221,19 @@ class AnalyzerAgent:
                 elif tc.name == "check_historical_context":
                     historical_text = result if isinstance(result, str) else json.dumps(result)
 
+                emit_trace(ctx, TraceEvent(
+                    timestamp=datetime.now(),
+                    agent=self.name,
+                    event=f"tool.{tc.name}.complete",
+                    duration_ms=(time.perf_counter() - tool_t0) * 1000,
+                    payload={
+                        "arguments": tc.arguments,
+                        "turn": turn,
+                        "result_summary": _summarize_tool_result(tc.name, result),
+                        "result": result,
+                    },
+                ))
+
                 # Feed result back to LLM
                 messages.append(ChatMessage(
                     role="tool",
@@ -237,7 +251,7 @@ class AnalyzerAgent:
 
         # Record the agent's natural-language reasoning summary in trace
         if investigation_summary:
-            ctx.trace.append(TraceEvent(
+            emit_trace(ctx, TraceEvent(
                 timestamp=datetime.now(),
                 agent=self.name,
                 event="agent.analyzer.reasoning",
@@ -448,3 +462,34 @@ def _truncate_for_llm(result, cap: int = 2000) -> str:
     if len(s) <= cap:
         return s
     return s[:cap] + "...(truncated)"
+
+
+def _summarize_tool_result(name: str, result) -> str:
+    """One-line, advisor-readable summary for the live investigation stream."""
+    if name == "calculate_zscore_outliers":
+        n = len(result) if isinstance(result, list) else 0
+        return f"found {n} statistical outlier{'s' if n != 1 else ''}"
+    if name == "calculate_iqr_outliers":
+        n = len(result) if isinstance(result, list) else 0
+        return f"found {n} within-category outlier{'s' if n != 1 else ''}"
+    if name == "evaluate_rules":
+        n = len(result) if isinstance(result, list) else 0
+        if n == 0:
+            return "no risk rules triggered"
+        rules = sorted({hit.get("rule", "?") for hit in result}) if isinstance(result, list) else []
+        return f"{n} rule hit{'s' if n != 1 else ''} ({', '.join(rules)})"
+    if name == "check_historical_context":
+        if result == "no_history" or result is None:
+            return "no prior session history"
+        return "found prior session history"
+    if name == "lookup_firm_policy":
+        if isinstance(result, dict):
+            if not result.get("found"):
+                return f"no policy matched topic '{result.get('topic', '?')}'"
+            # Pull the citation prefix out of the snippet itself, e.g.
+            # "Firm Policy 4.2 (Cross-Border Wires)" or "FINRA Rule 2111".
+            snippet = result.get("snippet", "")
+            head = snippet.split(":", 1)[0].strip() if ":" in snippet else result.get("topic", "policy")
+            return f"matched {head}"
+        return "policy matched"
+    return "done"

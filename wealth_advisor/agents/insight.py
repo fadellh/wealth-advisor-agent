@@ -7,7 +7,7 @@ from datetime import datetime
 
 from wealth_advisor.errors import LLMError
 from wealth_advisor.models import (
-    AdvisoryReport, Anomaly, SessionContext, Severity, TraceEvent,
+    AdvisoryReport, Anomaly, SessionContext, Severity, TraceEvent, emit_trace,
 )
 
 log = logging.getLogger(__name__)
@@ -21,7 +21,7 @@ class InsightAgent:
 
     def run(self, ctx: SessionContext) -> SessionContext:
         t0 = time.perf_counter()
-        ctx.trace.append(TraceEvent(
+        emit_trace(ctx, TraceEvent(
             timestamp=datetime.now(), agent=self.name, event="agent.insight.start"
         ))
 
@@ -36,7 +36,7 @@ class InsightAgent:
         else:
             ctx.report = self._template_report(ctx)
 
-        ctx.trace.append(TraceEvent(
+        emit_trace(ctx, TraceEvent(
             timestamp=datetime.now(),
             agent=self.name,
             event="agent.insight.complete",

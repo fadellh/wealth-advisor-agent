@@ -83,6 +83,23 @@ st.caption(
     "activity and surface items worth discussing at your next touchpoint."
 )
 
+with st.expander("ℹ️ How this works (supervised-AI assistant)", expanded=False):
+    st.markdown(
+        "**This is not a generic chatbot.** It is a *supervised-AI* assistant "
+        "designed for compliance-grade review:\n\n"
+        "- 🤖 **The AI investigates** — runs statistical detectors (z-score, IQR), "
+        "evaluates firm risk rules (cross-border, off-hours, large outflow, "
+        "new-beneficiary), looks up firm policy citations (FINRA 2111, "
+        "Cross-Border Wire policy, BSA), and recalls prior session history.\n"
+        "- 👤 **You decide** — every finding is presented for your judgment: "
+        "**Flag** for client follow-up, or **Dismiss** as no concern.\n"
+        "- 🔍 **Every step is visible** — when investigation runs you will see "
+        "each tool the AI calls in real time, and every finding includes its "
+        "policy citation so it can be defended in a supervisory audit.\n"
+        "- 📚 **Memory persists** — your decisions are recorded in the firm's "
+        "long-term audit trail (left sidebar shows the live file)."
+    )
+
 
 # ============================================================================
 # Client metadata (sidebar only -- chat is the primary surface)
@@ -288,6 +305,152 @@ def _humanize_detector(detector: str) -> str:
     return " · ".join(out)
 
 
+_TOOL_LIVE_LABELS = {
+    "calculate_zscore_outliers": "Running z-score on transaction amounts",
+    "calculate_iqr_outliers": "Detecting within-category outliers (IQR)",
+    "evaluate_rules": "Evaluating firm risk rules",
+    "check_historical_context": "Checking prior session history",
+    "lookup_firm_policy": "Looking up firm policy citation",
+}
+
+
+def _format_stream_line(event) -> str | None:
+    """Translate a TraceEvent into a one-line bullet for the live status block.
+
+    Returns None for events we choose not to surface (the bullet list stays
+    focused on what the *advisor* cares about, not every internal turn).
+    """
+    e = event.event
+    p = event.payload or {}
+
+    if e == "agent.data_fetcher.start":
+        return "- 📥 Fetching client profile, transactions, market context, and prior history…"
+    if e == "agent.data_fetcher.complete":
+        return f"- ✓ Data ingest complete ({event.duration_ms:.0f} ms)"
+    if e == "agent.analyzer.start":
+        return "- 🧠 AnalyzerAgent starting investigation (ReAct loop)…"
+    if e.startswith("tool.") and e.endswith(".call"):
+        tool_name = e.removeprefix("tool.").removesuffix(".call")
+        label = _TOOL_LIVE_LABELS.get(tool_name, f"Running tool `{tool_name}`")
+        args = p.get("arguments") or {}
+        if tool_name == "lookup_firm_policy" and args.get("topic"):
+            return f"- ⚡ {label}: `{args['topic']}`…"
+        return f"- ⚡ {label}…"
+    if e.startswith("tool.") and e.endswith(".complete"):
+        tool_name = e.removeprefix("tool.").removesuffix(".complete")
+        summary = p.get("result_summary", "done")
+        return f"  ↳ ✓ {summary} ({event.duration_ms:.0f} ms)"
+    if e == "agent.analyzer.reasoning":
+        # Trim to one sentence so it stays readable in the stream.
+        summary = (p.get("summary") or "").split(".")[0].strip()
+        if summary:
+            return f"- 💭 AnalyzerAgent: _{summary}._"
+        return None
+    if e == "agent.analyzer.complete":
+        n = p.get("anomaly_count", 0)
+        return f"- 🎯 Investigation complete: {n} potential anomaly/anomalies surfaced for your review."
+    return None
+
+
+_TOOL_CHIP_META = {
+    "calculate_zscore_outliers": ("🔬", "z-score"),
+    "calculate_iqr_outliers": ("📊", "IQR per category"),
+    "evaluate_rules": ("⚖️", "firm risk rules"),
+    "check_historical_context": ("🕒", "prior session history"),
+    "lookup_firm_policy": ("📜", "firm policy"),
+}
+
+
+def _build_tool_chips(ctx) -> list[dict]:
+    """Aggregate trace events into one chip per distinct tool the agent called.
+
+    Each chip captures: count, total duration, last result_summary (the
+    advisor-readable phrase produced by the analyzer), and the raw per-call
+    arguments for the expandable detail panel.
+    """
+    by_tool: dict[str, dict] = {}
+    for t in ctx.trace:
+        if not t.event.startswith("tool."):
+            continue
+        if t.event.endswith(".call"):
+            name = t.event.removeprefix("tool.").removesuffix(".call")
+            entry = by_tool.setdefault(name, {
+                "name": name,
+                "calls": 0,
+                "duration_ms": 0.0,
+                "last_summary": "",
+                "calls_detail": [],
+            })
+            entry["calls"] += 1
+            entry["calls_detail"].append({
+                "args": t.payload.get("arguments") or {},
+                "turn": t.payload.get("turn"),
+                "summary": None,
+                "duration_ms": None,
+            })
+        elif t.event.endswith(".complete"):
+            name = t.event.removeprefix("tool.").removesuffix(".complete")
+            entry = by_tool.setdefault(name, {
+                "name": name, "calls": 0, "duration_ms": 0.0,
+                "last_summary": "", "calls_detail": [],
+            })
+            entry["duration_ms"] += t.duration_ms or 0.0
+            summary = t.payload.get("result_summary", "")
+            entry["last_summary"] = summary
+            # Attach summary + duration to the most recent matching call entry
+            for call in reversed(entry["calls_detail"]):
+                if call["summary"] is None:
+                    call["summary"] = summary
+                    call["duration_ms"] = t.duration_ms
+                    break
+    return list(by_tool.values())
+
+
+def _render_tool_chips(chips: list[dict]) -> None:
+    """Render the chip badge row + expandable per-tool detail panel."""
+    if not chips:
+        st.caption(
+            "_(Deterministic fallback path — no LLM-driven tool selection in this run.)_"
+        )
+        return
+
+    # Badge row: emoji · label (×count, total ms)
+    badges = []
+    for c in chips:
+        emoji, label = _TOOL_CHIP_META.get(c["name"], ("🔧", c["name"]))
+        count_str = f"×{c['calls']}" if c["calls"] > 1 else "×1"
+        badges.append(f"`{emoji} {label} {count_str} · {c['duration_ms']:.0f}ms`")
+    st.markdown(" ".join(badges))
+
+    # Detail panel
+    with st.expander(
+        f"🔍 What the AI investigated — {len(chips)} tools, "
+        f"{sum(c['calls'] for c in chips)} total calls",
+        expanded=False,
+    ):
+        for c in chips:
+            emoji, label = _TOOL_CHIP_META.get(c["name"], ("🔧", c["name"]))
+            st.markdown(
+                f"**{emoji} {label}** — {c['calls']} call(s), "
+                f"{c['duration_ms']:.0f} ms total"
+            )
+            if c["last_summary"]:
+                st.markdown(f"&nbsp;&nbsp;↳ Result: _{c['last_summary']}_")
+            for i, call in enumerate(c["calls_detail"], 1):
+                args = call.get("args") or {}
+                if args:
+                    args_str = ", ".join(f"`{k}={v!r}`" for k, v in args.items())
+                    st.caption(
+                        f"&nbsp;&nbsp;&nbsp;&nbsp;Call {i}: args = {args_str}"
+                    )
+                if call.get("summary") and c["calls"] > 1:
+                    st.caption(
+                        f"&nbsp;&nbsp;&nbsp;&nbsp;Call {i}: → {call['summary']} "
+                        f"({call.get('duration_ms', 0):.0f} ms)"
+                    )
+            st.divider()
+
+
 def _is_reset(text: str) -> bool:
     return text.lower().strip() in (
         "new", "another", "start over", "reset", "switch", "switch client"
@@ -336,8 +499,38 @@ def _handle_idle(user_text: str) -> None:
         client_id=cid,
         started_at=datetime.now(),
     )
+
+    # --- Live investigation stream -----------------------------------------
+    # Subscribe to TraceEvents in real time and surface them in an st.status
+    # block. This is what makes the agentic behavior *visible*: the advisor
+    # sees each tool the AI chooses to call as it happens, not after the fact.
+    stream_log: list[str] = []
     try:
-        ctx = app.orchestrator.run_pre_hitl(ctx)
+        with st.status(
+            f"🔍 Investigating {name}…", expanded=True
+        ) as status_box:
+            stream_md = st.empty()
+
+            def _on_event(event) -> None:
+                line = _format_stream_line(event)
+                if not line:
+                    return
+                stream_log.append(line)
+                stream_md.markdown("\n".join(stream_log))
+                # Update the header label with the most recent step so the
+                # collapsed view (after expansion auto-closes) still tells
+                # a story.
+                short = line.lstrip("- ").split("(")[0].strip()
+                status_box.update(label=f"🔍 Investigating {name} — {short}")
+
+            ctx._on_trace_event = _on_event
+            ctx = app.orchestrator.run_pre_hitl(ctx)
+            ctx._on_trace_event = None  # release the closure
+            status_box.update(
+                label=f"✅ Investigation of {name} complete",
+                state="complete",
+                expanded=False,
+            )
     except ClientNotFoundError as e:
         _ai(f"Couldn't fetch client data: {e}. Try a different client.")
         st.session_state.chat_state = "idle"
@@ -349,29 +542,21 @@ def _handle_idle(user_text: str) -> None:
 
     st.session_state.session_ctx = ctx
 
-    # Summarize what was found. Show distinct tool names with a count suffix
-    # when the agent called the same tool more than once.
+    # Build a chip payload from the trace so we can render visible "show the
+    # work" badges on the investigation-complete chat bubble. This is what
+    # converts an opaque chatbot turn into a defensible agentic audit surface.
     n = len(ctx.anomalies)
-    tool_events = [t for t in ctx.trace if t.event.startswith("tool.")]
-    from collections import Counter
-    tool_counter = Counter(
-        t.event.replace("tool.", "").replace(".call", "")
-        for t in tool_events
-    )
-    tools_str = ", ".join(
-        f"{name} (×{c})" if c > 1 else name
-        for name, c in tool_counter.items()
-    ) or "(deterministic fallback)"
+    chips = _build_tool_chips(ctx)
     hist_note = (
         f" Past sessions on record: {ctx.historical_summary.past_anomaly_count} prior anomalies."
         if ctx.historical_summary else " No prior history."
     )
 
     _ai(
-        f"✅ Investigation complete. The AnalyzerAgent autonomously called "
-        f"these tools: `{tools_str}`.{hist_note}\n\n"
+        f"✅ Investigation complete.{hist_note}\n\n"
         f"**Found {n} potential anomalies.** "
-        + ("Let me walk you through each one." if n > 0 else "No material concerns to review.")
+        + ("Let me walk you through each one." if n > 0 else "No material concerns to review."),
+        tool_chips=chips,
     )
 
     if n == 0:
@@ -636,6 +821,8 @@ for msg in st.session_state.messages:
     avatar = "🧠" if msg["role"] == "assistant" else "👤"
     with st.chat_message(msg["role"], avatar=avatar):
         st.markdown(msg["content"])
+        if msg.get("tool_chips") is not None:
+            _render_tool_chips(msg["tool_chips"])
         if msg.get("type") == "report":
             _render_report_card(msg.get("ctx_snapshot"))
 

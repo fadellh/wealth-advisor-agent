@@ -19,7 +19,7 @@ import time
 from datetime import datetime
 
 from wealth_advisor.models import (
-    AnomalyDecision, SessionContext, TraceEvent,
+    AnomalyDecision, SessionContext, TraceEvent, emit_trace,
 )
 
 log = logging.getLogger(__name__)
@@ -40,7 +40,7 @@ class OrchestratorAgent:
     def run(self, ctx: SessionContext) -> SessionContext:
         ctx = self.run_pre_hitl(ctx)
         if ctx.anomalies:
-            ctx.trace.append(TraceEvent(
+            emit_trace(ctx, TraceEvent(
                 timestamp=datetime.now(), agent=self.name,
                 event="hitl.checkpoint.start",
                 payload={"to_review": len(ctx.anomalies)},
@@ -48,7 +48,7 @@ class OrchestratorAgent:
             decisions = self.reviewer.review_anomalies(ctx.anomalies, ctx)
             ctx = self.apply_hitl_decisions(ctx, decisions)
         else:
-            ctx.trace.append(TraceEvent(
+            emit_trace(ctx, TraceEvent(
                 timestamp=datetime.now(), agent=self.name,
                 event="hitl.checkpoint.skipped",
             ))
@@ -59,7 +59,7 @@ class OrchestratorAgent:
 
     def run_pre_hitl(self, ctx: SessionContext) -> SessionContext:
         """INGEST + ANALYZE. Returns ctx populated with anomalies."""
-        ctx.trace.append(TraceEvent(
+        emit_trace(ctx, TraceEvent(
             timestamp=datetime.now(), agent=self.name, event="session.start"
         ))
         ctx = self.fetcher.run(ctx)
@@ -76,7 +76,7 @@ class OrchestratorAgent:
         kept = {d.anomaly_id for d in decisions if d.decision == "keep"}
         dismissed = len(ctx.anomalies) - len(kept)
         ctx.anomalies = [a for a in ctx.anomalies if a.id in kept]
-        ctx.trace.append(TraceEvent(
+        emit_trace(ctx, TraceEvent(
             timestamp=datetime.now(), agent=self.name,
             event="hitl.checkpoint.decisions",
             payload={"kept": len(kept), "dismissed": dismissed},
@@ -92,14 +92,14 @@ class OrchestratorAgent:
             self.ltm.save(
                 ctx.client_id, ctx.report, ctx.anomalies, ctx.hitl_decisions
             )
-            ctx.trace.append(TraceEvent(
+            emit_trace(ctx, TraceEvent(
                 timestamp=datetime.now(), agent=self.name, event="memory.ltm.save"
             ))
         except Exception as e:  # noqa: BLE001 -- never let LTM failure kill the session
             log.error("ltm.save_failed", extra={"session_id": ctx.session_id, "error": str(e)})
             ctx.warnings.append("ltm_save_failed")
 
-        ctx.trace.append(TraceEvent(
+        emit_trace(ctx, TraceEvent(
             timestamp=datetime.now(),
             agent=self.name,
             event="session.end",

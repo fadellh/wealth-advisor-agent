@@ -1,11 +1,14 @@
 """Pydantic models — the single source of truth for all data shapes."""
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from enum import Enum
-from typing import Literal
+from typing import Callable, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
+
+log = logging.getLogger(__name__)
 
 
 # === DOMAIN ENTITIES ===
@@ -123,4 +126,24 @@ class SessionContext(BaseModel):
     trace: list[TraceEvent] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
 
+    # Optional real-time trace subscriber. Set by the Streamlit UI to receive
+    # each TraceEvent the instant it is emitted. Never serialized.
+    _on_trace_event: Optional[Callable[["TraceEvent"], None]] = PrivateAttr(default=None)
+
     model_config = {"arbitrary_types_allowed": True}
+
+
+def emit_trace(ctx: "SessionContext", event: TraceEvent) -> None:
+    """Append a TraceEvent to ctx.trace and notify any live subscriber.
+
+    The subscriber callback runs synchronously inside the agent loop. We catch
+    every exception so a misbehaving UI hook cannot bring down the compliance
+    workflow — observability is best-effort, the audit log is not.
+    """
+    ctx.trace.append(event)
+    cb = ctx._on_trace_event
+    if cb is not None:
+        try:
+            cb(event)
+        except Exception:  # noqa: BLE001
+            log.exception("on_trace_event subscriber raised; ignoring")
