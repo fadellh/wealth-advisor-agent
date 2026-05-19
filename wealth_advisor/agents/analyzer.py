@@ -24,7 +24,10 @@ from datetime import datetime
 
 from wealth_advisor.errors import LLMError
 from wealth_advisor.models import Anomaly, SessionContext, Severity, TraceEvent, emit_trace
-from wealth_advisor.tools.llm import ChatMessage, ToolCall
+from wealth_advisor.tools.interfaces import (
+    PolicyProtocol, RulesProtocol, StatsProtocol,
+)
+from wealth_advisor.tools.llm import ChatMessage, LLMProvider, ToolCall
 
 log = logging.getLogger(__name__)
 
@@ -140,7 +143,13 @@ ANALYZER_TOOLS = [
 class AnalyzerAgent:
     name = "analyzer"
 
-    def __init__(self, stats, rules_engine, llm=None, policy=None) -> None:
+    def __init__(
+        self,
+        stats: StatsProtocol,
+        rules_engine: RulesProtocol,
+        llm: LLMProvider | None = None,
+        policy: PolicyProtocol | None = None,
+    ) -> None:
         self.stats = stats
         self.rules = rules_engine
         self.llm = llm

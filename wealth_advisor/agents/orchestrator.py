@@ -18,9 +18,12 @@ import logging
 import time
 from datetime import datetime
 
+from wealth_advisor.agents.base import Agent
+from wealth_advisor.hitl import HumanReviewer
 from wealth_advisor.models import (
     AnomalyDecision, SessionContext, TraceEvent, emit_trace,
 )
+from wealth_advisor.tools.interfaces import LongTermMemoryProtocol
 
 log = logging.getLogger(__name__)
 
@@ -28,7 +31,14 @@ log = logging.getLogger(__name__)
 class OrchestratorAgent:
     name = "orchestrator"
 
-    def __init__(self, fetcher, analyzer, insight, reviewer, ltm) -> None:
+    def __init__(
+        self,
+        fetcher: Agent,
+        analyzer: Agent,
+        insight: Agent,
+        reviewer: HumanReviewer,
+        ltm: LongTermMemoryProtocol,
+    ) -> None:
         self.fetcher = fetcher
         self.analyzer = analyzer
         self.insight = insight

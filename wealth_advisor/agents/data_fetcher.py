@@ -7,6 +7,9 @@ from datetime import datetime
 
 from wealth_advisor.errors import MarketDataUnavailable
 from wealth_advisor.models import SessionContext, TraceEvent, emit_trace
+from wealth_advisor.tools.interfaces import (
+    CRMProtocol, LongTermMemoryProtocol, MarketProtocol,
+)
 
 log = logging.getLogger(__name__)
 
@@ -14,7 +17,12 @@ log = logging.getLogger(__name__)
 class DataFetcherAgent:
     name = "data_fetcher"
 
-    def __init__(self, crm, market, ltm) -> None:
+    def __init__(
+        self,
+        crm: CRMProtocol,
+        market: MarketProtocol,
+        ltm: LongTermMemoryProtocol,
+    ) -> None:
         self.crm = crm
         self.market = market
         self.ltm = ltm

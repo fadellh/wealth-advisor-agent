@@ -9,6 +9,7 @@ from wealth_advisor.errors import LLMError
 from wealth_advisor.models import (
     AdvisoryReport, Anomaly, SessionContext, Severity, TraceEvent, emit_trace,
 )
+from wealth_advisor.tools.interfaces import ReportSynthesizerProtocol
 
 log = logging.getLogger(__name__)
 
@@ -16,7 +17,7 @@ log = logging.getLogger(__name__)
 class InsightAgent:
     name = "insight"
 
-    def __init__(self, llm=None) -> None:
+    def __init__(self, llm: ReportSynthesizerProtocol | None = None) -> None:
         self.llm = llm
 
     def run(self, ctx: SessionContext) -> SessionContext:
