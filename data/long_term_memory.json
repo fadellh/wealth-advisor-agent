@@ -1,33 +1,74 @@
 {
-  "C003": {
-    "client_name": "Andrew Wijaya",
+  "C002": {
+    "client_name": "Sarah Johnson",
     "history": [
       {
-        "timestamp": "2026-01-15T10:00:00",
-        "session_id": "s-2026-01-15",
-        "anomaly_count": 1,
-        "kept_count": 1,
-        "risk_level": "low",
-        "summary": "Single low-severity off-hours transaction flagged; client confirmed legitimate.",
-        "top_concerns": ["Off-hours transfer to family member"]
-      },
-      {
-        "timestamp": "2026-02-20T11:00:00",
-        "session_id": "s-2026-02-20",
+        "timestamp": "2026-03-22T11:00:00",
+        "session_id": "s-2026-03-22",
         "anomaly_count": 0,
         "kept_count": 0,
         "risk_level": "low",
-        "summary": "No material anomalies detected this session.",
+        "summary": "First review after onboarding. Spending and investment patterns align with stated risk profile. No material concerns.",
         "top_concerns": []
       },
       {
-        "timestamp": "2026-03-18T14:00:00",
-        "session_id": "s-2026-03-18",
+        "timestamp": "2026-04-05T10:30:00",
+        "session_id": "s-2026-04-05",
         "anomaly_count": 1,
         "kept_count": 0,
         "risk_level": "low",
-        "summary": "One transaction flagged but dismissed during review (legitimate vendor change).",
-        "top_concerns": ["New merchant detected"]
+        "summary": "One transaction flagged (large investment transfer); dismissed during review as planned rebalancing into First Republic CDs.",
+        "top_concerns": ["Large investment transfer"]
+      }
+    ]
+  },
+  "C003": {
+    "client_name": "Robert Williams",
+    "history": [
+      {
+        "timestamp": "2025-11-14T10:00:00",
+        "session_id": "s-2025-11-14",
+        "anomaly_count": 2,
+        "kept_count": 1,
+        "risk_level": "low",
+        "summary": "Annual review. Flagged minor off-hours transfer (auto-bill scheduling) and one new merchant; both confirmed legitimate.",
+        "top_concerns": ["Off-hours utility autopay"]
+      },
+      {
+        "timestamp": "2025-12-18T11:00:00",
+        "session_id": "s-2025-12-18",
+        "anomaly_count": 1,
+        "kept_count": 1,
+        "risk_level": "medium",
+        "summary": "End-of-year tax-loss harvesting flagged as unusual but confirmed intentional with tax advisor.",
+        "top_concerns": ["Large brokerage sell"]
+      },
+      {
+        "timestamp": "2026-01-22T09:30:00",
+        "session_id": "s-2026-01-22",
+        "anomaly_count": 0,
+        "kept_count": 0,
+        "risk_level": "low",
+        "summary": "Quiet month. Standard pension and dividend inflows, routine living expenses.",
+        "top_concerns": []
+      },
+      {
+        "timestamp": "2026-02-19T14:00:00",
+        "session_id": "s-2026-02-19",
+        "anomaly_count": 1,
+        "kept_count": 1,
+        "risk_level": "low",
+        "summary": "Recurring transfers to Greenwood Living (assisted-living facility) for spouse care began. Confirmed legitimate; advised to flag as ongoing planned expense.",
+        "top_concerns": ["New recurring transfer: Greenwood Living"]
+      },
+      {
+        "timestamp": "2026-03-25T15:30:00",
+        "session_id": "s-2026-03-25",
+        "anomaly_count": 1,
+        "kept_count": 0,
+        "risk_level": "low",
+        "summary": "Greenwood Living recurring transfers continued as expected pattern; no longer flagged as new.",
+        "top_concerns": []
       }
     ]
   }

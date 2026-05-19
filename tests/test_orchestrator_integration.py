@@ -28,7 +28,7 @@ def test_c001_produces_report_with_anomalies(app_with_real_fixtures):
     ctx = app_with_real_fixtures.run("C001")
 
     assert ctx.report is not None
-    assert ctx.client_profile.name == "Pak Budi"
+    assert ctx.client_profile.name == "Alex Chen"
     assert len(ctx.anomalies) >= 1
     assert ctx.report.overall_risk_level in {Severity.MEDIUM, Severity.HIGH}
     assert ctx.report.confidence_score > 0

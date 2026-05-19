@@ -1,29 +1,29 @@
 {
   "C001": {
     "id": "C001",
-    "name": "Pak Budi",
-    "age": 62,
-    "risk_profile": "conservative",
-    "net_worth": 850000.0,
-    "country": "ID",
-    "occupation": "retiree"
+    "name": "Alex Chen",
+    "age": 34,
+    "risk_profile": "moderate",
+    "net_worth": 320000.0,
+    "country": "US",
+    "occupation": "software_engineer"
   },
   "C002": {
     "id": "C002",
-    "name": "Sari Widyaningtyas",
-    "age": 29,
-    "risk_profile": "aggressive",
-    "net_worth": 180000.0,
-    "country": "ID",
-    "occupation": "tech_worker"
+    "name": "Sarah Johnson",
+    "age": 47,
+    "risk_profile": "moderate",
+    "net_worth": 680000.0,
+    "country": "US",
+    "occupation": "marketing_director"
   },
   "C003": {
     "id": "C003",
-    "name": "Andrew Wijaya",
-    "age": 41,
-    "risk_profile": "moderate",
-    "net_worth": 420000.0,
-    "country": "ID",
-    "occupation": "manager"
+    "name": "Robert Williams",
+    "age": 61,
+    "risk_profile": "conservative",
+    "net_worth": 1450000.0,
+    "country": "US",
+    "occupation": "retired_physician"
   }
 }

@@ -1,13 +1,15 @@
 {
   "asof": "2026-04-30T00:00:00",
   "indices": {
-    "S&P500": 4820.5,
-    "JCI": 7320.1,
-    "Nikkei": 38450.0
+    "S&P500": 5320.5,
+    "NASDAQ": 17280.4,
+    "DOW": 39250.1,
+    "VIX": 14.2
   },
   "fx_rates": {
-    "USD_IDR": 16250.0,
+    "USD_EUR": 0.92,
+    "USD_GBP": 0.78,
     "USD_SGD": 1.34
   },
-  "notes": "Markets stable. Indonesian Rupiah weakening modestly vs USD."
+  "notes": "US equities stable. VIX low (14.2) indicates calm market. 10-yr Treasury at 4.25%. Cross-border wires under increased KYC scrutiny."
 }
