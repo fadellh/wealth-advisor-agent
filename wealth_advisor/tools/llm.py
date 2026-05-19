@@ -79,6 +79,15 @@ class MockProvider:
     name = "mock"
 
     def complete(self, prompt: str, **kwargs) -> str:
+        # Follow-up Q&A path (chatbot)
+        if "advisor's question:" in prompt.lower():
+            return (
+                "Based on the session findings, the most material risk is the "
+                "set of cross-border and high-value items flagged earlier. "
+                "I'd recommend confirming context with the client directly. "
+                "(This is a templated mock response -- set GROQ_API_KEY for "
+                "genuine reasoning.)"
+            )
         # Synthesis path (InsightAgent)
         if (
             "advisory report" in prompt.lower()
@@ -359,6 +368,61 @@ class LLMTool:
             raise LLMError(f"synthesize output malformed: {e}") from e
         except Exception as e:  # noqa: BLE001
             raise LLMError(f"synthesize failed: {e}") from e
+
+    # --- Free-form follow-up Q&A (chatbot UI) --------------------
+
+    def answer_question(
+        self,
+        ctx: SessionContext,
+        question: str,
+        chat_history: list[dict] | None = None,
+    ) -> str:
+        """Answer a follow-up question grounded in the session context.
+
+        Used by the chatbot UI after the advisory report is generated, so the
+        advisor can probe the agent with arbitrary text.
+        """
+        history = chat_history or []
+        history_excerpt = "\n".join(
+            f"{h['role']}: {h['content'][:160]}" for h in history[-6:]
+        ) or "(no prior turns)"
+
+        if ctx.client_profile is None:
+            return "I don't have an active session yet. Please pick a client first."
+
+        anomalies_summary = "\n".join(
+            f"- {a.detector} (severity={a.severity.value}, score={a.score:.2f}): "
+            f"{a.explanation[:200]}"
+            for a in ctx.anomalies
+        ) or "(no kept anomalies)"
+
+        historical_note = (
+            ctx.historical_summary.summary_text[:300]
+            if ctx.historical_summary else "no prior history available"
+        )
+
+        report_summary = (
+            ctx.report.executive_summary[:400]
+            if ctx.report else "(report not yet generated)"
+        )
+
+        prompt = (
+            "You are an AI assistant to a wealth advisor. Answer the advisor's "
+            "question concisely (2-4 sentences), grounded in the session data "
+            "below. If the question is outside the session data, say so plainly.\n\n"
+            f"Client: {ctx.client_profile.name}, "
+            f"risk profile {ctx.client_profile.risk_profile}, "
+            f"net worth ${ctx.client_profile.net_worth:,.0f}.\n\n"
+            f"Historical context: {historical_note}\n\n"
+            f"Kept anomalies:\n{anomalies_summary}\n\n"
+            f"Report summary: {report_summary}\n\n"
+            f"Recent conversation:\n{history_excerpt}\n\n"
+            f"Advisor's question: {question}"
+        )
+        try:
+            return self.provider.complete(prompt, max_tokens=400).strip()
+        except LLMError as e:
+            return f"(LLM unavailable: {e}. Try again or check API key.)"
 
     # --- Multi-turn tool-calling (AnalyzerAgent) -----------------
 

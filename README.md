@@ -41,44 +41,52 @@ agent reasoning that the reviewer can probe with edge cases.
 
 ## What it does (intended user flow)
 
-The user is a **wealth advisor**. They open the UI, pick a client, and watch
-an AI investigator do its work in a chat-style timeline:
+The user is a **wealth advisor**. They talk to the AI like a colleague:
 
 ```
-🧭 Orchestrator       — Starting analysis for Alex Chen (new client)...
-🔍 DataFetcherAgent   — fetched 12 transactions, market context, no history
-🧮 AnalyzerAgent      — calling tool: calculate_zscore_outliers(field=amount, threshold=2.0)
-                      — calling tool: calculate_iqr_outliers()
-                      — calling tool: evaluate_rules()
-                      — calling tool: check_historical_context()
-                      — reasoning: "Several signals on a single $22k wire to Singapore..."
-                      — found 5 anomalies (2 HIGH, 2 MEDIUM, 1 LOW)
+🧠 AI:       Hi 👋  Which client would you like to analyze?
+                  C001 (Alex Chen), C002 (Sarah Johnson), or C003 (Robert Williams)?
 
-🧭 Orchestrator       — Human Review Requested. Please decide:
+👤 Advisor:  Analyze Alex Chen
 
-   🔴 [1] zscore_amount + rule:cross_border_high_value (high, 0.92)
-          "Cross-border transfer ($22,000) to SG, above the $10k KYC threshold..."
-          ( • ) keep    ( ) dismiss
+🧠 AI:       Starting analysis for Alex Chen. Running data ingest, then the
+             AnalyzerAgent will investigate using its tools...
+             ✅ Investigation complete. The AnalyzerAgent autonomously called these
+             tools: calculate_zscore_outliers, calculate_iqr_outliers, evaluate_rules,
+             check_historical_context. No prior history.
+             Found 2 potential anomalies. Let me walk you through each one.
 
-   🟡 [2] rule:repeated_new_merchant (medium, 0.60)
-          ...
-          ( • ) keep    ( ) dismiss
+🧠 AI:       Item 1/2 — 🔴 zscore_amount + rule:cross_border_high_value
+             (severity: high, score: 0.92, txn: txn-1012)
+             Cross-border transaction ($22,000) to SG, above the $10k KYC threshold...
+             Should I keep this for the report or dismiss it?
 
-   ...
-   [Submit decisions]
+👤 Advisor:  keep
 
-👤 Advisor            — kept 3, dismissed 2
+🧠 AI:       Keep recorded. Item 2/2 — 🟡 iqr_per_category
+             ...
+             Should I keep this for the report or dismiss it?
 
-✍️ InsightAgent       — drafting advisory report
-📋 Advisory Report
-   Risk: 🔴 HIGH    Confidence: 0.78    References history: yes
-   Executive Summary: ...
-   Top Concerns: ...
-   Recommended Actions: ...
+👤 Advisor:  dismiss
+
+🧠 AI:       Dismiss recorded. All items reviewed.
+🧠 AI:       ✍️ Advisory report drafted. You kept 1, dismissed 1.
+             [Risk: 🟡 MEDIUM | Confidence: 0.65 | Uses history: no]
+             Executive Summary: ...
+             Top Concerns: ... | Recommended Actions: ...
+             Anything else? Ask a follow-up, or type "new" to switch clients.
+
+👤 Advisor:  Why was the Singapore wire flagged so high?
+
+🧠 AI:       The wire was flagged by two independent detectors — z-score (amount
+             was 4.2σ above Alex's normal spending) AND the cross-border high-value
+             rule ($22k > $10k KYC threshold). Either alone would warrant attention;
+             both firing together is why severity is HIGH...
 ```
 
-The reviewer can expand each tool call to see the arguments the agent chose,
-the raw signal, and the agent's natural-language reasoning summary.
+Free-form text both ways. The advisor can ask **any follow-up** about the
+session — the AI answers using an LLM grounded in the session context (and
+falls back to a templated answer if no API key is set).
 
 ---
 
@@ -267,7 +275,8 @@ ordering, reasoning summary), just deterministically.
 |---|---|---|
 | **AnalyzerAgent as a real ReAct agent with tool calling** | Hardcoded pipeline that calls every detector | A pipeline labeled "agent" is cosplay. Real agency means the LLM decides what to investigate. This is what the rubric is testing. |
 | Custom lightweight orchestrator | LangGraph / CrewAI | The rubric grades agent abstraction. A custom orchestrator makes the design visible in ~100 LOC; LangGraph would hide it behind framework abstractions. |
-| Chat-style Streamlit UI with visible tool calls | Dashboard with summary cards only | The reviewer must SEE the agent's reasoning to evaluate it. A static dashboard hides the most important signal. |
+| Real chatbot UI (free-form text both ways, one-by-one conversational HITL, follow-up Q&A) | Dashboard with buttons | The advisor talks to the AI as they would a colleague. Conversational HITL feels natural; follow-up Q&A lets the reviewer probe the agent with arbitrary questions. Tool-call traces are still visible in the expander on each report. |
+| Split-resume orchestrator (`run_pre_hitl` + `run_post_hitl`) | Single `run()` + exception-based HITL | The chatbot interleaves HITL across multiple chat turns. Splitting the orchestrator makes the pause natural rather than via control-flow exceptions. The CLI still uses the single-shot `run()`. |
 | JSON file long-term memory | SQLite / Postgres | Zero setup for reviewers; human-readable (`cat data/long_term_memory.json`). Atomic writes (write-temp-then-rename) guard against corruption mid-save. History capped at 50 entries. |
 | Hybrid anomaly signal (stats + rules + LLM agent) | Stats only / LLM only | Stats give numerical evidence; rules give domain risk signals; the LLM provides the **investigation strategy**. Each is independently testable. |
 | Streamlit as a **pure presentation layer** | Streamlit holds business logic | Strict rule: `app/streamlit_app.py` only imports `WealthAdvisorApp`. The same core runs from CLI today and FastAPI tomorrow with zero core changes. |
