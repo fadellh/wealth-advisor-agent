@@ -269,6 +269,17 @@ must not know about agents. This is the **hexagonal / ports-and-adapters**
 pattern, and it is the single mechanism that lets the same backend power
 the chat UI today and a FastAPI service tomorrow.
 
+**Agents depend on Protocols, not concrete tools.** Every tool category is
+fronted by a `typing.Protocol` in `wealth_advisor/tools/interfaces.py`
+(`CRMProtocol`, `MarketProtocol`, `StatsProtocol`, `RulesProtocol`,
+`PolicyProtocol`, `LongTermMemoryProtocol`, `ReportSynthesizerProtocol`) plus
+`LLMProvider` in `tools/llm.py`. Agent constructors type-hint against these
+Protocols, never against the concrete implementation. PEP 544 structural
+typing means concrete tools satisfy a Protocol by shape, without inheritance
+— so `JsonCRMTool` can be swapped for `SalesforceCRMTool` with no agent code
+change. This is the assignment's *"Tool Usage Abstraction"* requirement
+satisfied literally.
+
 ---
 
 ## Agent Interactions
@@ -357,6 +368,37 @@ This system is structured around that pattern end-to-end:
 | Deterministic `Anomaly.id` (derived from `transaction_id`) | Random UUIDs | The chatbot UI re-runs the orchestrator across HITL pause/resume; the IDs must be stable across runs so keep/dismiss decisions match. |
 
 See `docs/design.md` for the full design document.
+
+### Why mock APIs (and one real one)
+
+The assignment explicitly permits mock data and APIs. The choice between
+mock and real backends was made **per tool**, not globally:
+
+| Tool category | Backend chosen | Reasoning |
+|---|---|---|
+| **LLM** (`tools/llm.py`) | **Real API** — Groq (`api.groq.com`) with `MockProvider` fallback | LLM behavior is the heart of an agentic system. Real-API testing here gives the highest signal for the lowest risk: providers have generous free tiers, the LLM is the *one* component where mock behavior could meaningfully diverge from real behavior, and the `LLMProvider` Protocol lets us fall back to deterministic Mock when no key is configured. |
+| **CRM, market, policy, LTM** | **Mock** (JSON files / in-memory dicts) | Reviewers can run the project end-to-end with zero accounts to sign up for, no rate limits to hit during the demo, and deterministic output across runs. Crafted mock data (C001's $22k Singapore wire at 3:42 AM, C003's repeated transfers to Greenwood Living) is intentionally shaped to fire specific detectors — replacing it with real public APIs would degrade the demo narrative, not strengthen it. |
+
+**Public APIs that would map naturally to each tool in a production build:**
+
+| Protocol | Public/Vendor API in production |
+|---|---|
+| `CRMProtocol` | Salesforce, Wealthbox, Redtail, Plaid (for bank-side data) |
+| `MarketProtocol` | Bloomberg API, Refinitiv, IEX Cloud, Alpha Vantage |
+| `PolicyProtocol` | RAG over firm policy docs + SEC/FINRA publications (vector DB) |
+| `LongTermMemoryProtocol` | Postgres with WORM-compliant append-only schema (SEC 17a-4 three-year retention) |
+| Sanctions check (new tool) | OFAC SDN List from US Treasury (downloadable bulk file) |
+
+Because every tool is fronted by a `Protocol` in `wealth_advisor/tools/interfaces.py`,
+swapping a mock for a real backend is a **single-file change** — no agent code
+touches the new implementation. That's the contract the Protocol layer guarantees.
+
+**Why not include a real-API impl alongside the mock?** An extra impl behind
+a flag (e.g. `YahooMarketTool` using `yfinance`) was considered. Rejected
+because: (a) introduces a runtime dependency that can break independently of
+our code; (b) yields no marginal evaluation signal — `GroqProvider` already
+proves we can integrate a real API; (c) extends total LOC without strengthening
+the agent design that is actually being assessed.
 
 ---
 
