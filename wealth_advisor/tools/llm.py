@@ -1,11 +1,27 @@
-"""LLM tool -- provider abstraction with Mock + Groq, auto-fallback chain."""
+"""LLM tool -- provider abstraction with function-calling support.
+
+Supports two LLM interaction patterns:
+
+1. `complete(prompt)`        -- single-shot completion (used by InsightAgent for
+                                structured-JSON synthesis).
+2. `chat_with_tools(...)`    -- multi-turn chat with function calling. Used by
+                                AnalyzerAgent for a true ReAct-style investigation
+                                loop.
+
+Both patterns have a Mock implementation, so the system runs end-to-end with
+no API keys. The Mock for `chat_with_tools` follows a plausible deterministic
+investigation script so reviewers can SEE the agent's reasoning path even
+offline.
+"""
 from __future__ import annotations
 
 import json
 import logging
 import os
+import uuid
+from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Protocol
+from typing import Any, Literal, Protocol
 
 from wealth_advisor.errors import LLMError
 from wealth_advisor.models import AdvisoryReport, Anomaly, Client, SessionContext, Severity
@@ -13,22 +29,61 @@ from wealth_advisor.models import AdvisoryReport, Anomaly, Client, SessionContex
 log = logging.getLogger(__name__)
 
 
-# --- Provider Protocol -------------------------------------------
+# === Chat / tool-calling data shapes =============================
+
+@dataclass
+class ToolCall:
+    """A tool invocation requested by the LLM."""
+    id: str
+    name: str
+    arguments: dict[str, Any]
+
+
+@dataclass
+class ChatMessage:
+    """A single turn in a tool-calling conversation."""
+    role: Literal["system", "user", "assistant", "tool"]
+    content: str | None = None
+    tool_calls: list[ToolCall] | None = None  # set on assistant turns that call tools
+    tool_call_id: str | None = None           # set on `role=tool` results
+    name: str | None = None                   # tool name on `role=tool` results
+
+
+# === Provider Protocol ===========================================
 
 class LLMProvider(Protocol):
     name: str
+
     def complete(self, prompt: str, **kwargs) -> str: ...
 
+    def chat_with_tools(
+        self,
+        messages: list[ChatMessage],
+        tools: list[dict],
+        **kwargs,
+    ) -> ChatMessage:
+        """Return either an assistant message with `tool_calls` set,
+        or an assistant message with final `content`."""
+        ...
 
-# --- Mock provider (deterministic, no API key) -------------------
+
+# === Mock provider (deterministic, no API key) ===================
 
 class MockProvider:
-    """Returns sensible templated output. Default fallback. Zero cost."""
+    """Templated, deterministic. The default fallback.
+
+    For `chat_with_tools`, the Mock follows a hardcoded investigation script
+    that mirrors what a real LLM agent would plausibly do for the Analyzer
+    role: run statistical detection, then run rules, then finalize.
+    """
     name = "mock"
 
     def complete(self, prompt: str, **kwargs) -> str:
-        # Heuristic templates based on prompt content
-        if "synthesize" in prompt.lower() or "advisory report" in prompt.lower() or "return only valid json" in prompt.lower():
+        # Synthesis path (InsightAgent)
+        if (
+            "advisory report" in prompt.lower()
+            or "return only valid json" in prompt.lower()
+        ):
             return json.dumps({
                 "executive_summary": (
                     "Material risks identified in recent transactions warrant "
@@ -48,19 +103,84 @@ class MockProvider:
                 "overall_risk_level": "medium",
                 "confidence_score": 0.65,
             })
-        # Explanation path
+        # Single-shot explain path (legacy bounded path; AnalyzerAgent now uses
+        # chat_with_tools instead, but kept for back-compat).
         return (
             "This transaction stands out against the client's typical pattern. "
-            "Given the client's risk profile, it merits closer review by the advisor."
+            "Given the client's risk profile, it merits closer review."
         )
 
+    def chat_with_tools(
+        self,
+        messages: list[ChatMessage],
+        tools: list[dict],
+        **kwargs,
+    ) -> ChatMessage:
+        """
+        Deterministic agent script for the Analyzer use case:
 
-# --- Groq (free tier) --------------------------------------------
+          Turn 1: assistant -> tool_call(calculate_zscore_outliers)
+          Turn 2: assistant -> tool_call(calculate_iqr_outliers)
+          Turn 3: assistant -> tool_call(evaluate_rules)
+          Turn 4: assistant -> tool_call(check_historical_context)
+          Turn 5: assistant -> final summary (no tool_calls)
+
+        We figure out the current turn by counting prior assistant turns.
+        """
+        prior_assistant_turns = sum(1 for m in messages if m.role == "assistant")
+        available_tool_names = [t["function"]["name"] for t in tools]
+
+        # Script: tool_name in order, then None for final
+        script_order = [
+            "calculate_zscore_outliers",
+            "calculate_iqr_outliers",
+            "evaluate_rules",
+            "check_historical_context",
+            None,  # final answer
+        ]
+        # Filter to tools that exist on this agent
+        usable = [n for n in script_order if n is None or n in available_tool_names]
+
+        if prior_assistant_turns < len(usable) - 1:
+            next_tool = usable[prior_assistant_turns]
+            args = self._mock_args(next_tool)
+            return ChatMessage(
+                role="assistant",
+                tool_calls=[ToolCall(
+                    id=f"call_{uuid.uuid4().hex[:8]}",
+                    name=next_tool,
+                    arguments=args,
+                )],
+            )
+
+        # Final answer: summarize what was discovered.
+        summary = (
+            "Investigation complete. Found multiple anomaly signals across "
+            "statistical methods (z-score, IQR per category) and rule-based "
+            "checks. Cross-referenced with the client's historical context "
+            "where available. Top concerns surfaced for human review."
+        )
+        return ChatMessage(role="assistant", content=summary)
+
+    @staticmethod
+    def _mock_args(tool_name: str) -> dict:
+        if tool_name == "calculate_zscore_outliers":
+            return {"field": "amount", "threshold": 2.0}
+        if tool_name == "calculate_iqr_outliers":
+            return {}
+        if tool_name == "evaluate_rules":
+            return {}
+        if tool_name == "check_historical_context":
+            return {}
+        return {}
+
+
+# === Groq provider (real function calling) =======================
 
 class GroqProvider:
     name = "groq"
 
-    def __init__(self, model: str = "llama-3.1-8b-instant") -> None:
+    def __init__(self, model: str = "llama-3.3-70b-versatile") -> None:
         try:
             from groq import Groq  # type: ignore
         except ImportError as e:
@@ -79,28 +199,88 @@ class GroqProvider:
                 model=self.model,
                 messages=[{"role": "user", "content": prompt}],
                 temperature=kwargs.get("temperature", 0.2),
-                max_tokens=kwargs.get("max_tokens", 600),
+                max_tokens=kwargs.get("max_tokens", 700),
             )
             return resp.choices[0].message.content or ""
-        except Exception as e:  # noqa: BLE001 -- translate ANY SDK failure
+        except Exception as e:  # noqa: BLE001
             raise LLMError(f"groq.complete failed: {e}") from e
 
+    def chat_with_tools(
+        self,
+        messages: list[ChatMessage],
+        tools: list[dict],
+        **kwargs,
+    ) -> ChatMessage:
+        wire = [self._serialize_message(m) for m in messages]
+        try:
+            resp = self.client.chat.completions.create(
+                model=self.model,
+                messages=wire,
+                tools=tools,
+                tool_choice=kwargs.get("tool_choice", "auto"),
+                temperature=kwargs.get("temperature", 0.2),
+                max_tokens=kwargs.get("max_tokens", 800),
+            )
+        except Exception as e:  # noqa: BLE001
+            raise LLMError(f"groq.chat_with_tools failed: {e}") from e
 
-# --- Provider chooser --------------------------------------------
+        choice = resp.choices[0].message
+        if choice.tool_calls:
+            return ChatMessage(
+                role="assistant",
+                content=choice.content,
+                tool_calls=[
+                    ToolCall(
+                        id=tc.id,
+                        name=tc.function.name,
+                        arguments=json.loads(tc.function.arguments or "{}"),
+                    )
+                    for tc in choice.tool_calls
+                ],
+            )
+        return ChatMessage(role="assistant", content=choice.content or "")
+
+    @staticmethod
+    def _serialize_message(m: ChatMessage) -> dict:
+        if m.role == "tool":
+            return {
+                "role": "tool",
+                "tool_call_id": m.tool_call_id,
+                "name": m.name,
+                "content": m.content or "",
+            }
+        if m.role == "assistant" and m.tool_calls:
+            return {
+                "role": "assistant",
+                "content": m.content,
+                "tool_calls": [
+                    {
+                        "id": tc.id,
+                        "type": "function",
+                        "function": {
+                            "name": tc.name,
+                            "arguments": json.dumps(tc.arguments),
+                        },
+                    }
+                    for tc in m.tool_calls
+                ],
+            }
+        return {"role": m.role, "content": m.content or ""}
+
+
+# === Provider chooser ============================================
 
 def get_default_provider() -> LLMProvider:
-    """Priority: Groq > Gemini > OpenAI > Mock. Free tiers first."""
+    """Priority: Groq > Mock. Free providers first."""
     if os.getenv("GROQ_API_KEY"):
         try:
             return GroqProvider()
         except LLMError as e:
             log.warning("groq_init_failed", extra={"error": str(e)})
-    # Gemini and OpenAI are sketched in the design doc and could be added here
-    # behind the same Protocol. Mock is the safe default.
     return MockProvider()
 
 
-# --- LLMTool wraps a provider with task-specific prompts ---------
+# === LLMTool wraps a provider with task-specific prompts =========
 
 class LLMTool:
     name = "llm"
@@ -112,24 +292,25 @@ class LLMTool:
     def provider_name(self) -> str:
         return self.provider.name
 
+    # --- Single-shot explain (legacy; bridge to keep tests passing
+    # while AnalyzerAgent is being refactored to tool calling) ----
+
     def explain(self, anomaly: Anomaly, profile: Client) -> str:
         prompt = (
-            f"You are an experienced wealth advisor.\n"
-            f"Client: {profile.name}, age {profile.age}, "
-            f"risk profile {profile.risk_profile}, "
-            f"net worth ${profile.net_worth:,.0f}.\n"
-            f"An anomaly was flagged by detector '{anomaly.detector}' "
-            f"with severity {anomaly.severity.value}.\n"
-            f"Raw signal: {anomaly.raw_signal}\n\n"
-            f"In 2-3 concise sentences, explain why this matters and what the "
-            f"advisor should consider. Avoid generic phrasing."
+            f"You are a wealth advisor. Client: {profile.name}, "
+            f"risk profile {profile.risk_profile}.\n"
+            f"Anomaly: detector={anomaly.detector}, "
+            f"severity={anomaly.severity.value}, signal={anomaly.raw_signal}.\n"
+            f"In 2 concise sentences, explain why this matters."
         )
         try:
             return self.provider.complete(prompt).strip()
         except LLMError:
             raise
-        except Exception as e:  # noqa: BLE001 -- defensive
+        except Exception as e:  # noqa: BLE001
             raise LLMError(f"explain failed: {e}") from e
+
+    # --- Single-shot synthesis (InsightAgent) --------------------
 
     def synthesize(self, ctx: SessionContext) -> AdvisoryReport:
         anomalies_brief = "\n".join(
@@ -159,7 +340,6 @@ class LLMTool:
         )
         try:
             raw = self.provider.complete(prompt, max_tokens=900).strip()
-            # strip ``` fences if the model added them
             if raw.startswith("```"):
                 raw = raw.strip("`").lstrip("json").strip()
             data = json.loads(raw)
@@ -179,3 +359,19 @@ class LLMTool:
             raise LLMError(f"synthesize output malformed: {e}") from e
         except Exception as e:  # noqa: BLE001
             raise LLMError(f"synthesize failed: {e}") from e
+
+    # --- Multi-turn tool-calling (AnalyzerAgent) -----------------
+
+    def chat(
+        self,
+        messages: list[ChatMessage],
+        tools: list[dict],
+        **kwargs,
+    ) -> ChatMessage:
+        """Delegates to the provider. Translated LLMError on failure."""
+        try:
+            return self.provider.chat_with_tools(messages, tools, **kwargs)
+        except LLMError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise LLMError(f"chat failed: {e}") from e
