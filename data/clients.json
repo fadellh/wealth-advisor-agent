@@ -1,0 +1,29 @@
+{
+  "C001": {
+    "id": "C001",
+    "name": "Pak Budi",
+    "age": 62,
+    "risk_profile": "conservative",
+    "net_worth": 850000.0,
+    "country": "ID",
+    "occupation": "retiree"
+  },
+  "C002": {
+    "id": "C002",
+    "name": "Sari Widyaningtyas",
+    "age": 29,
+    "risk_profile": "aggressive",
+    "net_worth": 180000.0,
+    "country": "ID",
+    "occupation": "tech_worker"
+  },
+  "C003": {
+    "id": "C003",
+    "name": "Andrew Wijaya",
+    "age": 41,
+    "risk_profile": "moderate",
+    "net_worth": 420000.0,
+    "country": "ID",
+    "occupation": "manager"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "asof": "2026-04-30T00:00:00",
+  "indices": {
+    "S&P500": 4820.5,
+    "JCI": 7320.1,
+    "Nikkei": 38450.0
+  },
+  "fx_rates": {
+    "USD_IDR": 16250.0,
+    "USD_SGD": 1.34
+  },
+  "notes": "Markets stable. Indonesian Rupiah weakening modestly vs USD."
+}
