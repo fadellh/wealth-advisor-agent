@@ -30,7 +30,7 @@ class StreamlitReviewer:
     ) -> list[AnomalyDecision]:
         missing = [a for a in anomalies if a.id not in self.holder]
         if missing:
-            raise HITLPendingException(anomalies)
+            raise HITLPendingException(anomalies, ctx=ctx)
         return [
             AnomalyDecision(
                 anomaly_id=a.id,

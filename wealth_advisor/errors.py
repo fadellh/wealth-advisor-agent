@@ -39,8 +39,14 @@ class InvalidInputError(WealthAdvisorError):
 # --- Control flow (not really an error) ---------------------------
 
 class HITLPendingException(WealthAdvisorError):
-    """Streamlit pause-resume signal. Not an error -- control flow."""
+    """Streamlit pause-resume signal. Not an error -- control flow.
 
-    def __init__(self, anomalies):
+    Carries the session context at the moment of HITL pause so the UI can
+    render the pre-HITL conversation timeline (data fetched, anomalies found)
+    while waiting for the human reviewer's decisions.
+    """
+
+    def __init__(self, anomalies, ctx=None):
         super().__init__("HITL review pending")
         self.anomalies = anomalies
+        self.ctx = ctx
