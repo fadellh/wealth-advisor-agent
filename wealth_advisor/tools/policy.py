@@ -1,6 +1,6 @@
 """FirmPolicyTool -- a stub Knowledge Agent style policy/regulation lookup.
 
-In a real compliance-first AI system (cf. Glynac's Knowledge Agent), this tool
+In a real compliance-first AI system , this tool
 would back onto a vector store of the firm's internal policy documents plus
 regulatory sources (SEC, FINRA rule corpus). The compliance-investigating
 agent would call it whenever it needed to ground a decision in a specific

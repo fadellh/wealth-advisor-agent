@@ -1,22 +1,15 @@
 # Wealth Advisor Agent
 
-A **compliance-first multi-agent system** for wealth management firms. The
-system investigates a client's recent activity, looks up the relevant firm
-policy for each finding, pauses for **supervised review by a compliance
-officer**, and produces an **audit-ready advisory record**.
+**A multi-agent compliance pre-screen for wealth advisors, with a human deciding every flag.**
 
-Built as a take-home assignment for an AI Engineer (Agent Systems) role.
+An advisor manages 20–50 client relationships and cannot watch every transaction. This system reviews a client's recent activity, surfaces what is worth a conversation, cites the firm policy behind each finding, and waits for a person to keep or dismiss it. Every decision lands in an audit trail the compliance team can review later.
 
-> **Design alignment:** Acumen Strategy sells four products to wealth
-> management firms — **Glynac** (compliance-first AI workspace),
-> **Tollbooth** (options automation), **Sylvan** (real estate income
-> platform), and **CWMU** (professional education). This take-home most
-> closely mirrors **Glynac** — specifically its Compliance Monitor / Risk
-> Alerting / supervised-AI components. The other three products are
-> out of scope. Glynac itself is dual-purpose (advisors for daily
-> workflow, compliance officers for supervisory review); my system
-> implements the advisor lens primarily, with the audit trail naturally
-> serving the compliance lens as well.
+- **Hybrid risk signal**: statistics (z-score, IQR) and rules find candidates, an LLM agent decides how to investigate, and a policy lookup gives each finding a citation.
+- **Supervised, not autonomous**: nothing enters the record until a human keeps it.
+- **Runs without API keys**: a deterministic mock provider drives the same tool calls; set a Groq key for live model behavior.
+- **26 tests** on the critical paths, including error handling and the orchestrator.
+
+Built in 24 hours as a take-home for an AI engineer (agent systems) role.
 
 ---
 
@@ -63,9 +56,7 @@ advisor decides whether to **Flag** each item for client follow-up or
 serves the compliance team's supervisory review. The advisor's decisions
 become the compliance team's audit artifact. Same data, different lens.
 
-This dual-persona design mirrors how Acumen Strategy's **Glynac** product
-positions itself — supervised AI for wealth management firms, used by both
-advisors (client-facing) and compliance officers (supervisory). The
+The
 assignment scope is the advisor's view; the compliance lens is a
 straightforward extension that the architecture already supports.
 
@@ -351,7 +342,7 @@ This system is structured around that pattern end-to-end:
 
 | Decision | Alternative considered | Why this choice |
 |---|---|---|
-| **AnalyzerAgent as a real ReAct agent with tool calling** | Hardcoded pipeline labeled "agent" | A pipeline labeled "agent" is cosplay. Real agency means the LLM decides what to investigate. This is what supervised-AI products like Glynac do. |
+| **AnalyzerAgent as a real ReAct agent with tool calling** | Hardcoded pipeline labeled "agent" | A pipeline labeled "agent" is cosplay. Real agency means the LLM decides what to investigate. |
 | **HITL checkpoint as a first-class state machine node** | Optional / bolt-on form | Supervised AI is a regulatory requirement here, not a UX nice-to-have. Modeling it as a node makes the pattern explicit and the audit trail uniform. |
 | `FirmPolicyTool` available to the agent | Generic LLM reasoning only | A real compliance investigator cites firm policy + regulatory rule. Letting the agent call a policy lookup tool grounds each finding in a citable source — the same pattern as a Knowledge Agent in production compliance products. |
 | Custom lightweight orchestrator | LangGraph / CrewAI | The rubric grades agent abstraction. A custom orchestrator makes the design visible in ~100 LOC; a framework would hide it. |
@@ -682,7 +673,7 @@ Intentionally skipped:
 
 ---
 
-## What's Out of Scope (Future Work — what a real Glynac-style product would add)
+## What's Out of Scope (Future Work — what a production product would add)
 
 - **Communications scanning** — real-time review of advisor → client emails,
   chats, SMS for compliance issues. Would be a new `CommunicationsTool` and
